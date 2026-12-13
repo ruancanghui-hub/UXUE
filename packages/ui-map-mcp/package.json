@@ -1,0 +1,44 @@
+{
+  "name": "@anye-jingling/ui-map-mcp",
+  "version": "0.1.0",
+  "description": "源工程界面图谱：一比一屏图采集与只读 MCP（Cursor / Codex）",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "ui-map-mcp": "./dist/cli.js"
+  },
+  "main": "./dist/cli.js",
+  "exports": {
+    ".": "./dist/cli.js",
+    "./mapSchema": "./dist/mapSchema.js"
+  },
+  "files": [
+    "dist",
+    "skill",
+    "AGENTS.snippet.md",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/cli.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "capture:fixture": "npm run build && node dist/cli.js --once capture --root fixture-app",
+    "fixture:serve": "node fixture-app/server.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "playwright": "^1.57.0",
+    "sharp": "^0.34.5",
+    "yaml": "^2.8.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

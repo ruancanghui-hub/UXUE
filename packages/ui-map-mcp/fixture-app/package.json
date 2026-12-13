@@ -1,0 +1,9 @@
+{
+  "name": "ui-map-fixture-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "PORT=4177 node server.mjs"
+  }
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>订单详情 · Fixture</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="sticky-top">
+    <div class="brand">订单详情</div>
+    <nav class="tabs">
+      <a href="/orders">返回</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>#1001</h1>
+      <p>寿司拼盘 · 制作中 · 长页滚动验收</p>
+    </section>
+    <!-- 足够高以触发多段滚动拼接 -->
+    <article class="long-block"><h2>行程 1</h2><p>门店已接单，正在备餐。本段用于拉长页面高度，验证 sticky 头去重与一比一拼接。</p></article>
+    <article class="long-block"><h2>行程 2</h2><p>厨师开始捏制三文鱼与玉子。保留字号、间距与卡片圆角，采集时不得缩放重采样。</p></article>
+    <article class="long-block"><h2>行程 3</h2><p>打包中。下面继续堆叠区块，使 scrollHeight 明显大于视口。</p></article>
+    <article class="long-block"><h2>行程 4</h2><p>骑手待接单。界面图谱应把本页标在「订单」分组，关系写「订单 → 订单详情」。</p></article>
+    <article class="long-block"><h2>行程 5</h2><p>预计 25 分钟送达。额外说明文字用于撑开版面，避免一屏截完。</p></article>
+    <article class="long-block"><h2>行程 6</h2><p>备注：少芥末。若拼接正确，总高度应接近各段之和且 sticky 顶栏不重复。</p></article>
+    <article class="long-block"><h2>行程 7</h2><p>联系电话已隐藏。验收时目视与浏览器内容区像素一致。</p></article>
+    <article class="long-block"><h2>行程 8</h2><p>页尾区块。滚动到这里应出现在屏图最底部。</p></article>
+  </main>
+</body>
+</html>

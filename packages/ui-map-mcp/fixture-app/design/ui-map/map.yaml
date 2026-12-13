@@ -1,0 +1,37 @@
+# 界面图谱清单 — 已确认，可直接 capture
+version: 1
+baseUrl: http://127.0.0.1:4177
+status: confirmed
+defaults:
+  viewport:
+    width: 390
+    height: 844
+    deviceScaleFactor: 2
+  sticky: header
+groups:
+  - id: home
+    title: 首页
+    screens:
+      - id: home
+        title: 首页
+        path: /
+        confirmed: true
+  - id: orders
+    title: 订单
+    screens:
+      - id: orders
+        title: 订单列表
+        path: /orders
+        confirmed: true
+      - id: order-detail
+        title: 订单详情
+        path: /orders/detail
+        relation: 订单列表 → 订单详情
+        confirmed: true
+  - id: me
+    title: 我的
+    screens:
+      - id: me
+        title: 我的
+        path: /me
+        confirmed: true
