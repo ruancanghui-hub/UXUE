@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, shell } from 'electron';
 import type { CheckPhase, ImportSource, LaunchFlags, MenuCommand, StartupInfo } from '../shared/api';
 import { BENCH_HOST, PROJECT_HOST, type BenchManifest, type BenchReport } from '../shared/bench';
 import type { AssistantRequest } from '../shared/assistant';
@@ -127,6 +128,7 @@ app.whenReady().then(async () => {
   handleAssetProtocol(assetRoots);
   buildMenu(await projects.readRecent(), sendMenuCommand);
   registerIpc();
+  applyMacDockIcon();
   createWindow();
 
   app.on('activate', () => {
@@ -139,7 +141,36 @@ app.on('window-all-closed', () => {
   app.quit();
 });
 
+/** 开发 / 打包后都能找到的 PNG（Dock 必须用 PNG，icns 在 setIcon 上经常无效） */
+function resolveIconPng(): string | undefined {
+  const candidates = [
+    join(process.resourcesPath, 'icon.png'),
+    join(__dirname, '../../build/icon.png'),
+    join(__dirname, '../../resources/icon.png'),
+    join(app.getAppPath(), 'build', 'icon.png'),
+    join(app.getAppPath(), 'resources', 'icon.png'),
+  ];
+  return candidates.find((path) => existsSync(path));
+}
+
+/** macOS 开发态 Dock 默认是 Electron 图标，必须显式 setIcon(PNG) */
+function applyMacDockIcon(): void {
+  if (process.platform !== 'darwin' || !app.dock) return;
+  const png = resolveIconPng();
+  if (!png) {
+    console.warn('[anye] 找不到 build/icon.png，Dock 图标未替换');
+    return;
+  }
+  const image = nativeImage.createFromPath(png);
+  if (image.isEmpty()) {
+    console.warn('[anye] Dock 图标读取失败:', png);
+    return;
+  }
+  app.dock.setIcon(image);
+}
+
 function createWindow(): void {
+  const iconPng = resolveIconPng();
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -147,7 +178,8 @@ function createWindow(): void {
     minHeight: 600,
     show: false,
     title: '暗夜精灵',
-    backgroundColor: '#111114',
+    backgroundColor: '#0a0612',
+    ...(iconPng ? { icon: iconPng } : {}),
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 14 },
     webPreferences: {
@@ -160,7 +192,12 @@ function createWindow(): void {
     },
   });
   mainWindow = window;
-  window.once('ready-to-show', () => window.show());
+  // 再建一次，避免部分环境下窗口创建后 Dock 被重置
+  applyMacDockIcon();
+  window.once('ready-to-show', () => {
+    applyMacDockIcon();
+    window.show();
+  });
   if (automated) {
     window.webContents.on('console-message', ({ level, message }) => console.log(`[renderer:${level}] ${message}`));
   }
