@@ -15,7 +15,7 @@ function version(id: string, w: number, h: number): Version {
 }
 
 function empty(): DocState {
-  return { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+  return { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 }
 
 describe('placeUiMapPages', () => {

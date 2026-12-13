@@ -209,7 +209,7 @@ export class CanvasEngine {
   private host: HTMLElement | null = null;
   private resizeObserver: ResizeObserver | null = null;
 
-  private doc: DocumentStore = new DocumentStore({ cards: [], regions: defaultRegions(), activeThemeCardId: null });
+  private doc: DocumentStore = new DocumentStore({ cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } });
   private selection = new Selection();
   private assetHost = BENCH_HOST;
   private missingVersionIds: ReadonlySet<string> = new Set();
@@ -417,7 +417,7 @@ export class CanvasEngine {
     });
     const bounds = unionRects(cards) ?? { x: 0, y: 0, width: 1, height: 1 };
     const region = { id: 'assets' as const, name: '性能测试', ...expandRect(bounds, 0.02) };
-    this.attach(new DocumentStore({ cards, regions: [region], activeThemeCardId: null }), new Selection(), { assetHost: BENCH_HOST });
+    this.attach(new DocumentStore({ cards, regions: [region], activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } }), new Selection(), { assetHost: BENCH_HOST });
     return this.whenAllL0Settled();
   }
 

@@ -72,7 +72,7 @@ export function SettingsDialog({ config, onChange, onClose }: SettingsDialogProp
     onChange(result.config);
     setTemplates(await window.anye.listPromptTemplates());
     const provider = providers.find((p) => p.id === result.config.provider)?.label ?? result.config.provider;
-    return `已导入：生图 ${provider}、${result.keyCount} 个 Key、${result.templateCount} 个模板`;
+    return `已导入：生图 ${provider}、${result.keyCount} 个 Key、${result.templateCount} 个模板、${result.corpusCount} 条沉淀`;
   };
   const update = (patch: Parameters<typeof window.anye.updateGenerationConfig>[0]): void =>
     void run(() => window.anye.updateGenerationConfig(patch));

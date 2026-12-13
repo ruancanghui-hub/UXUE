@@ -28,7 +28,7 @@ describe('wantsThemeCard', () => {
 
 describe('applyAssistantDrafts 主题来源', () => {
   it('看图路径写入来源；无来源时为 null', () => {
-    const empty: DocState = { cards: [img('ip')], regions: defaultRegions(), activeThemeCardId: null };
+    const empty: DocState = { cards: [img('ip')], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
     const draft = {
       theme: {
         name: '主题',
@@ -81,6 +81,7 @@ describe('applyAssistantDrafts 主题来源', () => {
       ],
       regions: defaultRegions(),
       activeThemeCardId: 'old',
+      corpusBindings: { entryIds: [], summaries: {} },
     };
     const applied = applyAssistantDrafts(
       state,

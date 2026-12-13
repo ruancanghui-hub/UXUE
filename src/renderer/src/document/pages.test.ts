@@ -26,7 +26,7 @@ function version(id: string, width: number, height: number): Version {
 }
 
 function setup(): { state: DocState; page: PageCard; icon: ImageCard; refId: string } {
-  const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+  const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
   const [icon] = layoutNewCards([version('icon', 1000, 1000)], 0, 0, makeId);
   const page = newPageCard(empty, { id: 'page', name: '首页', base: version('lowfi', 1179, 2556) });
   const withCards = addCards(empty, [icon, page]);

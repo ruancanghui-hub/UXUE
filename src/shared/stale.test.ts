@@ -58,6 +58,7 @@ const prompt = (id: string, inputs: string[], outputCardId: string | null, text 
   settings: { ...DEFAULT_PROMPT_SETTINGS, useTheme: false },
   groupId: null,
   purpose: null,
+  corpusRun: null,
   styleRefCardId: null,
 });
 
@@ -77,7 +78,7 @@ describe('isImageCardStale', () => {
       themeCardId: null,
     });
     const p = prompt('p1', ['photo'], 'out');
-    const state = { cards: [photo, p, out], activeThemeCardId: null };
+    const state = { cards: [photo, p, out], activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
     expect(isImageCardStale(out, state)).toBe(false);
   });
 
@@ -102,7 +103,7 @@ describe('isImageCardStale', () => {
       jobId: 'j1',
       themeCardId: null,
     });
-    const state = { cards: [photo, prompt('p1', ['photo'], 'out'), out], activeThemeCardId: null };
+    const state = { cards: [photo, prompt('p1', ['photo'], 'out'), out], activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
     expect(isImageCardStale(out, state)).toBe(true);
   });
 
@@ -120,7 +121,7 @@ describe('isImageCardStale', () => {
       jobId: 'j1',
       themeCardId: null,
     });
-    const state = { cards: [photo, prompt('p1', ['photo'], 'out', '画一条狗'), out], activeThemeCardId: null };
+    const state = { cards: [photo, prompt('p1', ['photo'], 'out', '画一条狗'), out], activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
     expect(isImageCardStale(out, state)).toBe(true);
   });
 
@@ -154,7 +155,7 @@ describe('downstreamPromptOrder', () => {
     const b = prompt('pb', ['mid'], 'out');
     const state = {
       cards: [image('in', 'v1'), a, image('mid', 'm1'), b, image('out', 'o1')],
-      activeThemeCardId: null,
+      activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} },
     };
     expect(downstreamPromptOrder(state, ['pa'])).toEqual(['pa', 'pb']);
     expect(regenPromptIdsForSelection(state, new Set(['mid']))).toEqual(['pa', 'pb']);

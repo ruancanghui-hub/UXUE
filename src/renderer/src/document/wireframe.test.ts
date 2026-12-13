@@ -36,7 +36,7 @@ function version(id: string, width: number, height: number): Version {
   return { id, file: `assets/${id}.png`, width, height, createdAt: '2026-01-01T00:00:00.000Z', origin: 'import' };
 }
 
-const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 
 function generated(state: DocState, promptCardId: string, outputCardId: string, v: Version): DocState {
   return applyGenerationResult(state, { promptCardId, outputCardId, versions: [v], placement: { x: 0, y: 0, width: 300, height: 600 } });

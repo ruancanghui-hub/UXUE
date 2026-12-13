@@ -47,7 +47,7 @@ const DRAFTS: BlockDraft[] = [
 ];
 
 function setup(): { state: DocState; page: PageCard; blocks: BlockCard[] } {
-  const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+  const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
   const page = newPageCard(empty, { id: 'page', name: '首页', base: version('lowfi', 1179, 2556) });
   const applied = applyDecomposition(addCards(empty, [page]), page.id, DRAFTS, makeId);
   return { state: applied.state, page, blocks: pageBlocks(applied.state, page.id) };
@@ -247,7 +247,7 @@ describe('保存与导出', () => {
   it('project.json 往返：区块和底稿来源都在；页面框不在的区块丢掉', () => {
     const { state, page } = throughGeneration();
     const raw = JSON.parse(
-      JSON.stringify({ schemaVersion: PROJECT_SCHEMA_VERSION, regions: state.regions, cards: state.cards, activeThemeCardId: null, viewport: null }),
+      JSON.stringify({ schemaVersion: PROJECT_SCHEMA_VERSION, regions: state.regions, cards: state.cards, activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} }, viewport: null }),
     );
     raw.cards = raw.cards.map((card: { kind: string }) => (card.kind === 'page' ? { ...card, baseSource: 'borrowed' } : card));
     const { project, warnings } = parseProject(raw);

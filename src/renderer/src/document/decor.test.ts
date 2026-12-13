@@ -31,7 +31,7 @@ function version(id: string, width = 100, height = 100): Version {
 }
 
 function empty(): DocState {
-  return { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+  return { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 }
 
 describe('页面装饰与导出', () => {
@@ -161,7 +161,7 @@ describe('页面装饰与导出', () => {
       schemaVersion: 2,
       regions: defaultRegions(),
       cards: [page, icon, ref, decor],
-      activeThemeCardId: null,
+      activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} },
       viewport: null,
     };
     const { project } = parseProject(raw);

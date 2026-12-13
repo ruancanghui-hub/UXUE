@@ -28,7 +28,7 @@ function img(state: DocState, index: number): ImageCard {
 }
 
 function emptyState(): DocState {
-  return { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+  return { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 }
 
 function stateWith(count: number): DocState {

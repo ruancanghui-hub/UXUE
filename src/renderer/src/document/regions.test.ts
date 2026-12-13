@@ -17,7 +17,7 @@ import { addCards, fitRegionsToContent, layoutNewCards, newPageCard, placeIntoPa
 
 let counter = 0;
 const makeId = (): string => `r-${++counter}`;
-const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 
 function version(id: string, width = 400, height = 400): Version {
   return { id, file: `assets/${id}.png`, width, height, createdAt: '2026-01-01T00:00:00.000Z', origin: 'import' };
@@ -77,7 +77,7 @@ describe('旧项目迁移', () => {
     const legacyState: DocState = { ...empty, regions: legacy };
     const page = { ...newPageCard(legacyState, { id: 'page', name: '首页', base: null }), x: 13400, y: 200 };
     const placed = placeIntoPage(addCards(legacyState, [inTheme, inAssets, page]), page.id, [{ imageCardId: inAssets.id, rect: { x: 13450, y: 260, width: 100, height: 100 } }], makeId);
-    const raw = JSON.parse(JSON.stringify({ schemaVersion: PROJECT_SCHEMA_VERSION, regions: legacy, cards: placed.state.cards, activeThemeCardId: null, viewport: null }));
+    const raw = JSON.parse(JSON.stringify({ schemaVersion: PROJECT_SCHEMA_VERSION, regions: legacy, cards: placed.state.cards, activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} }, viewport: null }));
 
     const { project, warnings } = parseProject(raw);
     expect(project.regions.map((r) => r.width)).toEqual([REGION_WIDTH, REGION_WIDTH, REGION_WIDTH]);

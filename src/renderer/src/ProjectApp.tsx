@@ -3,12 +3,20 @@ import type { ImportSource, MenuCommand, ProjectFsChange, StartupInfo } from '..
 import { PROJECT_HOST } from '../../shared/bench';
 import { planPageExport, type ExportResult } from '../../shared/export';
 import type { GenerationConfig, PromptSettings } from '../../shared/generation';
+import {
+  appendSettledSpecSection,
+  bindCorpusEntries,
+  buildRefinePromptText,
+  CORPUS_SCORE_PROMOTE_MIN,
+  resolveRefineWorkflow,
+} from '../../shared/designCorpus';
 import { isImageCard, isPageCard, type ImageCard, type PageCard, type RegionId } from '../../shared/project';
 import { isTyping, type CanvasEngine, type EngineStatus } from './canvas/CanvasEngine';
 import { AssistantPanel } from './components/AssistantPanel';
 import { CanvasView } from './components/CanvasView';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { Inspector, type InspectorHandle } from './components/Inspector';
+import { CorpusPanel } from './components/CorpusPanel';
 import { DocsPanel } from './components/DocsPanel';
 import { LayersPanel } from './components/LayersPanel';
 import { Minimap } from './components/Minimap';
@@ -24,11 +32,15 @@ import {
   addVersions,
   createPromptCard,
   createStyleFromRefPrompt,
+  createCorpusRefinePrompt,
   createWireframePrompt,
+  corpusRefineFromPage,
+  corpusRefinePromptOf,
   duplicatePage,
   placePagePack,
   fitIntoPage,
   newPageFromImageCard,
+  setCorpusBindings,
   setPageBaseFromCard,
   setStyleBenchmark,
   updateSketchText,
@@ -1085,6 +1097,7 @@ export function ProjectApp() {
             cacheBust={cacheBust}
             onGenerateDesignSpec={(markdown) => generateDesignSpecImage(markdown)}
             generatingDesignSpec={generatingDesignSpec}
+            onToast={toast}
           />
         )}
 
@@ -1213,6 +1226,7 @@ interface PanelProps {
 interface LeftPanelProps extends PanelProps {
   onGenerateDesignSpec(markdown: string): Promise<void>;
   generatingDesignSpec: boolean;
+  onToast(text: string, tone?: 'info' | 'error'): void;
 }
 
 /**
@@ -1225,8 +1239,9 @@ const LeftPanel = memo(function LeftPanel({
   cacheBust,
   onGenerateDesignSpec,
   generatingDesignSpec,
+  onToast,
 }: LeftPanelProps) {
-  const [leftTab, setLeftTab] = useState<'layers' | 'docs'>('layers');
+  const [leftTab, setLeftTab] = useState<'layers' | 'docs' | 'corpus'>('layers');
   const state = useCommittedDoc(session.doc);
   const selectedIds = useSelectionIds(session.selection);
   const onSelect = useCallback(
@@ -1259,6 +1274,9 @@ const LeftPanel = memo(function LeftPanel({
         <button type="button" className={leftTab === 'docs' ? 'active' : ''} onClick={() => setLeftTab('docs')}>
           文稿
         </button>
+        <button type="button" className={leftTab === 'corpus' ? 'active' : ''} onClick={() => setLeftTab('corpus')}>
+          沉淀
+        </button>
       </div>
       {leftTab === 'layers' ? (
         <LayersPanel
@@ -1272,8 +1290,16 @@ const LeftPanel = memo(function LeftPanel({
           onReorderPageStack={onReorderPageStack}
           embedded
         />
-      ) : (
+      ) : leftTab === 'docs' ? (
         <DocsPanel onGenerateDesignSpec={onGenerateDesignSpec} generating={generatingDesignSpec} />
+      ) : (
+        <CorpusPanel
+          boundEntryIds={state.corpusBindings.entryIds}
+          onBindEntries={(entryIds, summaries) => {
+            session.doc.apply('更新沉淀附加绑定', setCorpusBindings(session.doc.get(), { entryIds, summaries }));
+          }}
+          onToast={(message) => onToast(message)}
+        />
       )}
     </aside>
   );
@@ -1511,6 +1537,91 @@ const RightPanel = memo(forwardRef<InspectorHandle, RightPanelProps>(function Ri
         useBaseCard: (pageId) => {
           const page = doc.get().cards.find((c): c is PageCard => c.id === pageId && isPageCard(c));
           if (page?.baseCardId) doc.apply('换低保真原型', setPageBaseFromCard(doc.get(), pageId, page.baseCardId));
+        },
+      }}
+      corpusActions={{
+        refineImage: (imageCardId) => {
+          void (async () => {
+            try {
+              const skills = await window.anye.enabledCorpusSkills();
+              const entries = await window.anye.enabledCorpusEntries();
+              const resolved = resolveRefineWorkflow(skills);
+              const text = buildRefinePromptText(resolved.workflowMd, resolved.title);
+              const created = createCorpusRefinePrompt(
+                doc.get(),
+                imageCardId,
+                text,
+                { entryIds: entries.map((entry) => entry.id), skillId: resolved.skillId },
+                () => crypto.randomUUID(),
+              );
+              if (!created) return;
+              doc.apply('按沉淀重构', created.state);
+              session.selection.set([created.promptId]);
+              onGenerate(created.promptId);
+            } catch (error) {
+              onToast(error instanceof Error ? error.message : String(error), 'error');
+            }
+          })();
+        },
+        refinePage: (pageId) => {
+          void (async () => {
+            try {
+              const skills = await window.anye.enabledCorpusSkills();
+              const entries = await window.anye.enabledCorpusEntries();
+              const resolved = resolveRefineWorkflow(skills);
+              const text = buildRefinePromptText(resolved.workflowMd, resolved.title);
+              const created = corpusRefineFromPage(
+                doc.get(),
+                pageId,
+                text,
+                { entryIds: entries.map((entry) => entry.id), skillId: resolved.skillId },
+                () => crypto.randomUUID(),
+              );
+              if (!created) {
+                onToast('页面需要有低保真原型才能按沉淀重构', 'error');
+                return;
+              }
+              doc.apply('按沉淀重构', created.state);
+              session.selection.set([created.promptId]);
+              onGenerate(created.promptId);
+            } catch (error) {
+              onToast(error instanceof Error ? error.message : String(error), 'error');
+            }
+          })();
+        },
+        scoreAndMaybePromote: (imageCardId, score) => {
+          void (async () => {
+            try {
+              const prompt = corpusRefinePromptOf(doc.get(), imageCardId);
+              if (!prompt?.corpusRun) {
+                onToast('只有「按沉淀重构」的结果可以打分晋升', 'error');
+                return;
+              }
+              if (score < CORPUS_SCORE_PROMOTE_MIN) {
+                onToast(`已记 ${score} 分（未达 ${CORPUS_SCORE_PROMOTE_MIN}，不晋升）`);
+                return;
+              }
+              const ok = window.confirm(`打分 ${score} ≥ ${CORPUS_SCORE_PROMOTE_MIN}。是否把本次用到的规范条目/技能晋升为已沉淀，并写入设计规范文稿？`);
+              if (!ok) return;
+              const entryIds = prompt.corpusRun.entryIds;
+              const skillIds = prompt.corpusRun.skillId ? [prompt.corpusRun.skillId] : [];
+              const next = await window.anye.settleDesignCorpus(entryIds, skillIds);
+              const settledEntries = next.entries.filter((entry) => entryIds.includes(entry.id));
+              const settledSkills = next.skills.filter((skill) => skillIds.includes(skill.id));
+              const spec = await window.anye.readProjectDoc('designSpec');
+              await window.anye.writeProjectDoc('designSpec', appendSettledSpecSection(spec.content, settledEntries, settledSkills));
+              const summaries: Record<string, string> = { ...doc.get().corpusBindings.summaries };
+              for (const entry of settledEntries) summaries[entry.id] = entry.summary;
+              const enabledIds = next.entries.filter((entry) => entry.enabled).map((entry) => entry.id);
+              doc.apply(
+                '晋升设计沉淀',
+                setCorpusBindings(doc.get(), bindCorpusEntries(doc.get().corpusBindings, enabledIds, summaries)),
+              );
+              onToast(`已晋升 ${settledEntries.length} 条规范、${settledSkills.length} 个技能`);
+            } catch (error) {
+              onToast(error instanceof Error ? error.message : String(error), 'error');
+            }
+          })();
         },
       }}
     />

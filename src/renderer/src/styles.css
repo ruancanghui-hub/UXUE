@@ -275,6 +275,108 @@ kbd {
   gap: 8px;
 }
 
+.corpus-panel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 8px 12px;
+  gap: 8px;
+}
+
+.corpus-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.corpus-paste {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.corpus-paste textarea {
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  font: inherit;
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel-2, var(--bg));
+  color: var(--text);
+}
+
+.corpus-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.corpus-list li {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.corpus-list li.bound {
+  border-color: var(--accent, #3b82f6);
+}
+
+.corpus-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.corpus-title {
+  flex: 1;
+  font-weight: 600;
+}
+
+.corpus-status {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.corpus-status.settled {
+  color: var(--ok, #16a34a);
+  opacity: 1;
+}
+
+.corpus-summary {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.corpus-score {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.corpus-score input[type='number'] {
+  width: 56px;
+  margin-left: 6px;
+}
+
+button.linkish {
+  background: transparent;
+  border: none;
+  color: var(--accent, #3b82f6);
+  padding: 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
 .docs-slots {
   display: flex;
   flex-direction: column;

@@ -1,3 +1,5 @@
+import type { CorpusEntryDraft, CorpusSkillDraft, CorpusTokens } from './designCorpus';
+import { emptyTokens } from './designCorpus';
 import { BLOCK_TYPES, normalizeHex, type BaseSource, type BlockType, type ThemeColor, type ThemeRules } from './project';
 
 /** 助手用的文本 / 看图模型（2026-11）：每百万 token 的输入、输出价格 */
@@ -24,7 +26,7 @@ export const ASSISTANT_MAX_BLOCKS = 24;
  * chat：普通对话；decompose：拆解第 1 张图（低保真原型）为区块；
  * blockPrompts：第 N 张图是第 N 个区块的截图，为每个区块写一条提示词。
  */
-export type AssistantTask = 'chat' | 'decompose' | 'blockPrompts' | 'elementList';
+export type AssistantTask = 'chat' | 'decompose' | 'blockPrompts' | 'elementList' | 'crystallizeCorpus';
 
 export type ElementCategory = 'icon' | 'illustration' | 'decor' | 'pattern';
 export const ELEMENT_CATEGORIES: { id: ElementCategory; label: string }[] = [
@@ -114,6 +116,9 @@ export interface AssistantResponse {
   prompts: PromptDraft[];
   blocks: BlockDraft[];
   elements: ElementDraft[];
+  /** 仅 crystallizeCorpus 任务有内容 */
+  corpusEntries: CorpusEntryDraft[];
+  corpusSkills: CorpusSkillDraft[];
   provider: 'openai' | 'newapi' | 'mock';
   model: string;
   /** NewAPI 中转按站点计价，拿不到真实单价时为 0 */
@@ -254,11 +259,108 @@ export function normalizeBlockCoordinates(raw: unknown, imageWidth: number, imag
 }
 
 /** 模型输出再过一遍业务校验：颜色必须是 #RRGGBB，绑定序号必须在范围内，区块坐标夹在 0–1000，数量有上限 */
+/** 结晶规范原料时的严格 JSON Schema（与画布助手主 schema 分开） */
+export const CORPUS_CRYSTALLIZE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['reply', 'entries', 'skills'],
+  properties: {
+    reply: { type: 'string' },
+    entries: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'summary', 'tokens', 'principles', 'donts'],
+        properties: {
+          title: { type: 'string' },
+          summary: { type: 'string', description: '80 字内、可直接拼进生图提示词的摘要' },
+          tokens: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['colors', 'typography', 'radius', 'spacing'],
+            properties: {
+              colors: { type: 'string' },
+              typography: { type: 'string' },
+              radius: { type: 'string' },
+              spacing: { type: 'string' },
+            },
+          },
+          principles: stringArray,
+          donts: stringArray,
+        },
+      },
+    },
+    skills: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'workflowMd', 'boundEntryIndexes'],
+        properties: {
+          title: { type: 'string' },
+          workflowMd: { type: 'string', description: '诊断→Token→改图指令的完整工作流 Markdown' },
+          boundEntryIndexes: {
+            type: 'array',
+            items: { type: 'number' },
+            description: '关联的 entries 下标，从 0 起',
+          },
+        },
+      },
+    },
+  },
+} as const;
+
+export function sanitizeCorpusCrystallize(raw: unknown): Pick<AssistantResponse, 'reply' | 'corpusEntries' | 'corpusSkills'> {
+  const value = (raw ?? {}) as Record<string, unknown>;
+  const text = (input: unknown): string => (typeof input === 'string' ? input.trim() : '');
+  const strings = (input: unknown): string[] =>
+    Array.isArray(input) ? input.map(text).filter(Boolean).slice(0, 12) : [];
+  const tokensOf = (input: unknown): CorpusTokens => {
+    if (!input || typeof input !== 'object') return emptyTokens();
+    const t = input as Record<string, unknown>;
+    return {
+      colors: text(t.colors),
+      typography: text(t.typography),
+      radius: text(t.radius),
+      spacing: text(t.spacing),
+    };
+  };
+  const entries = (Array.isArray(value.entries) ? value.entries : [])
+    .map((item): CorpusEntryDraft | null => {
+      const e = (item ?? {}) as Record<string, unknown>;
+      const title = text(e.title);
+      const summary = text(e.summary);
+      if (!title || !summary) return null;
+      return { title, summary, tokens: tokensOf(e.tokens), principles: strings(e.principles), donts: strings(e.donts) };
+    })
+    .filter((item): item is CorpusEntryDraft => item !== null)
+    .slice(0, 6);
+  const skills = (Array.isArray(value.skills) ? value.skills : [])
+    .map((item): CorpusSkillDraft | null => {
+      const s = (item ?? {}) as Record<string, unknown>;
+      const title = text(s.title);
+      const workflowMd = text(s.workflowMd);
+      if (!title || !workflowMd) return null;
+      const boundEntryIndexes = Array.isArray(s.boundEntryIndexes)
+        ? s.boundEntryIndexes.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
+        : [];
+      return { title, workflowMd, boundEntryIndexes };
+    })
+    .filter((item): item is CorpusSkillDraft => item !== null)
+    .slice(0, 3);
+  return {
+    reply: text(value.reply) || `已抽出 ${entries.length} 条规范、${skills.length} 个重构技能。`,
+    corpusEntries: entries,
+    corpusSkills: skills,
+  };
+}
+
 export function sanitizeAssistantOutput(
   raw: unknown,
   imageCount: number,
   maxPrompts: number = ASSISTANT_MAX_PROMPTS,
-): Pick<AssistantResponse, 'reply' | 'theme' | 'prompts' | 'blocks' | 'elements'> {
+): Pick<AssistantResponse, 'reply' | 'theme' | 'prompts' | 'blocks' | 'elements' | 'corpusEntries' | 'corpusSkills'> {
   const value = (raw ?? {}) as Record<string, unknown>;
   const text = (input: unknown): string => (typeof input === 'string' ? input.trim() : '');
   const strings = (input: unknown): string[] =>
@@ -321,5 +423,13 @@ export function sanitizeAssistantOutput(
     .filter((e): e is ElementDraft => e !== null)
     .slice(0, MAX_ELEMENTS);
 
-  return { reply: text(value.reply) || '好了。', theme, prompts, blocks, elements };
+  return {
+    reply: text(value.reply) || '好了。',
+    theme,
+    prompts,
+    blocks,
+    elements,
+    corpusEntries: [],
+    corpusSkills: [],
+  };
 }

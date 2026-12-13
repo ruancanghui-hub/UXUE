@@ -18,7 +18,7 @@ import {
 
 let counter = 0;
 const makeId = (): string => `e-${++counter}`;
-const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 
 function version(id: string, width = 1024, height = 1024): Version {
   return { id, file: `assets/${id}.png`, width, height, createdAt: '2026-01-01T00:00:00.000Z', origin: 'import' };
@@ -120,7 +120,7 @@ describe('风格基准', () => {
     const removed = removeCards(set, new Set([image.id]));
     expect(elementPrompts(removed).every((p) => !p.styleRefCardId && p.inputs.length === 0 && !p.text.includes(STYLE_REF_SENTENCE))).toBe(true);
 
-    const raw = JSON.parse(JSON.stringify({ schemaVersion: PROJECT_SCHEMA_VERSION, regions: set.regions, cards: set.cards.filter((c) => c.id !== image.id), activeThemeCardId: null, viewport: null }));
+    const raw = JSON.parse(JSON.stringify({ schemaVersion: PROJECT_SCHEMA_VERSION, regions: set.regions, cards: set.cards.filter((c) => c.id !== image.id), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} }, viewport: null }));
     const parsed = parseProject(raw).project.cards.filter((c): c is PromptCard => isPromptCard(c));
     expect(parsed.every((p) => p.purpose === 'element' && p.styleRefCardId === null)).toBe(true);
   });

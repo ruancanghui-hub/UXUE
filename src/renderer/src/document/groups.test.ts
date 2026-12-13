@@ -20,7 +20,7 @@ const img = (id: string, x: number): ImageCard => ({
 });
 
 function empty(): DocState {
-  return { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+  return { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 }
 
 describe('分组框', () => {

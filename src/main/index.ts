@@ -17,6 +17,8 @@ import type { PrepareBenchResult, SelfTestResult } from '../shared/workerProtoco
 import { handleAssetProtocol, registerAssetScheme } from './assetProtocol';
 import { ImageWorkerClient } from './imageWorkerClient';
 import { buildMenu } from './menu';
+import { localCrystallizeFromRaw, type CorpusEntryDraft, type CorpusSkillDraft } from '../shared/designCorpus';
+import { DesignCorpusStore } from './designCorpusStore';
 import { PromptTemplatesStore } from './promptTemplatesStore';
 import { ProjectService } from './projectService';
 
@@ -71,6 +73,7 @@ const sendMenuCommand = (command: MenuCommand): void => {
 
 const generationSettings = new GenerationSettingsStore(app.getPath('userData'));
 const promptTemplates = new PromptTemplatesStore(app.getPath('userData'));
+const designCorpus = new DesignCorpusStore(app.getPath('userData'));
 const openai = new OpenAIProvider(worker, () => generationSettings.getApiKey('openai'));
 const siliconflow = new SiliconFlowProvider(worker, () => generationSettings.getApiKey('siliconflow'));
 const newapi = new NewApiProvider(
@@ -116,6 +119,7 @@ app.whenReady().then(async () => {
   await mkdir(benchDir(), { recursive: true });
   await generationSettings.load();
   await promptTemplates.load();
+  await designCorpus.load();
   assetRoots.set(BENCH_HOST, benchDir());
   if (checkPhaseValue === 'write') await rm(checkRoot(), { recursive: true, force: true });
   if (checkName) await mkdir(join(checkRoot(), '项目'), { recursive: true });
@@ -297,6 +301,56 @@ function registerIpc(): void {
   );
   ipcMain.handle('templates:remove', (_event, id: string) => promptTemplates.remove(id));
 
+  ipcMain.handle('corpus:list', () => designCorpus.snapshot());
+  ipcMain.handle('corpus:set-entry-enabled', (_event, id: string, enabled: boolean) => designCorpus.setEntryEnabled(id, enabled));
+  ipcMain.handle('corpus:set-skill-enabled', (_event, id: string, enabled: boolean) => designCorpus.setSkillEnabled(id, enabled));
+  ipcMain.handle('corpus:settle', (_event, entryIds: string[], skillIds: string[]) => designCorpus.settle(entryIds, skillIds));
+  ipcMain.handle('corpus:remove-entry', (_event, id: string) => designCorpus.removeEntry(id));
+  ipcMain.handle('corpus:remove-skill', (_event, id: string) => designCorpus.removeSkill(id));
+  ipcMain.handle('corpus:enabled-entries', () => designCorpus.snapshot().entries.filter((entry) => entry.enabled));
+  ipcMain.handle('corpus:enabled-skills', () => designCorpus.snapshot().skills.filter((skill) => skill.enabled));
+  ipcMain.handle('corpus:crystallize', async (_event, raw: string) => {
+    const text = String(raw ?? '').trim();
+    if (!text) throw new Error('请先粘贴规范原料');
+    const config = generationSettings.config();
+    const providerId = forceMock ? 'mock' : config.assistantProvider;
+    // 与 assistant:ask 一致：NewAPI 必须用 newapiAssistantModel，否则会拿 OpenAI 模型名去打中转而报错
+    const model = forceMock ? 'local-mock' : providerId === 'newapi' ? config.newapiAssistantModel : config.assistantModel;
+    const request: AssistantRequest = {
+      projectDir: '',
+      projectName: '设计沉淀',
+      message: text.slice(0, 24_000),
+      history: [],
+      images: [],
+      activeTheme: null,
+      selectedPrompts: [],
+      task: 'crystallizeCorpus',
+    };
+    let reply: string;
+    let entries: CorpusEntryDraft[] = [];
+    let skills: CorpusSkillDraft[] = [];
+    try {
+      const response = await assistants[providerId].ask(request, model, new AbortController().signal);
+      entries = response.corpusEntries ?? [];
+      skills = response.corpusSkills ?? [];
+      reply = response.reply;
+      if (entries.length === 0 && skills.length === 0) {
+        const fallback = localCrystallizeFromRaw(text);
+        entries = fallback.entries;
+        skills = fallback.skills;
+        reply = `${reply}（模型未抽出结构化结果，已改用本地结晶）`;
+      }
+    } catch (error) {
+      const fallback = localCrystallizeFromRaw(text);
+      entries = fallback.entries;
+      skills = fallback.skills;
+      const reason = error instanceof Error ? error.message : String(error);
+      reply = `${fallback.reply} 助手不可用时已本地兜底（${reason}）`;
+    }
+    const corpus = await designCorpus.addFromDrafts(entries, skills, text);
+    return { reply, corpus };
+  });
+
   ipcMain.handle('images:pick', async () => {
     const result = await dialog.showOpenDialog({
       title: '导入图片',
@@ -327,7 +381,10 @@ function registerIpc(): void {
     });
     if (result.canceled || !result.filePath) return null;
     const { settings, keys } = generationSettings.exportSnapshot();
-    await writeFile(result.filePath, JSON.stringify(buildConfigExport(settings, keys, promptTemplates.list()), null, 2));
+    await writeFile(
+      result.filePath,
+      JSON.stringify(buildConfigExport(settings, keys, promptTemplates.list(), designCorpus.snapshot()), null, 2),
+    );
     return result.filePath;
   });
   ipcMain.handle('config:import', async (): Promise<(ConfigImportResult & { config: GenerationConfig }) | null> => {
@@ -347,7 +404,8 @@ function registerIpc(): void {
     const data = parseConfigExport(raw);
     const imported = await generationSettings.importSnapshot(data.settings, data.keys);
     const templateCount = await promptTemplates.importMany(data.templates);
-    return { config: imported.config, keyCount: imported.keyCount, templateCount };
+    const corpusCount = await designCorpus.importMany(data.corpus);
+    return { config: imported.config, keyCount: imported.keyCount, templateCount, corpusCount };
   });
   ipcMain.handle('clipboard:write', (_event, text: string) => clipboard.writeText(String(text)));
   ipcMain.handle('theme:save-markdown', (_event, name: string, markdown: string) => projects.saveThemeMarkdown(name, markdown));

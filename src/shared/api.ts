@@ -1,6 +1,11 @@
 import type { AssistantRequest, AssistantResponse } from './assistant';
 import type { ConfigImportResult } from './configTransfer';
 import type { BenchManifest, BenchProgress, BenchReport } from './bench';
+import type {
+  CorpusEntry,
+  CorpusSkill,
+  DesignCorpusFile,
+} from './designCorpus';
 import type { ExportResult, PageExportPlan } from './export';
 import type {
   AssistantProviderId,
@@ -251,7 +256,7 @@ export interface AnyeApi {
   sampleLowFi(): Promise<string>;
 
   listPromptTemplates(): Promise<PromptTemplate[]>;
-  /** 导出模型配置（含明文 API Key 和提示词模板）；返回文件路径，取消为 null */
+  /** 导出模型配置（含明文 API Key、提示词模板、设计沉淀库）；返回文件路径，取消为 null */
   exportConfig(): Promise<string | null>;
   /** 导入模型配置；取消为 null */
   importConfig(): Promise<(ConfigImportResult & { config: GenerationConfig }) | null>;
@@ -261,6 +266,19 @@ export interface AnyeApi {
     patch: Partial<Pick<PromptTemplate, 'name' | 'text' | 'defaultSettings'>>,
   ): Promise<PromptTemplate | null>;
   removePromptTemplate(id: string): Promise<boolean>;
+
+  listDesignCorpus(): Promise<DesignCorpusFile>;
+  /** 粘贴规范原料 → 助手结晶 → 写入候选 */
+  crystallizeDesignCorpus(raw: string): Promise<{ reply: string; corpus: DesignCorpusFile }>;
+  setCorpusEntryEnabled(id: string, enabled: boolean): Promise<DesignCorpusFile>;
+  setCorpusSkillEnabled(id: string, enabled: boolean): Promise<DesignCorpusFile>;
+  settleDesignCorpus(entryIds: string[], skillIds: string[]): Promise<DesignCorpusFile>;
+  removeCorpusEntry(id: string): Promise<DesignCorpusFile>;
+  removeCorpusSkill(id: string): Promise<DesignCorpusFile>;
+  /** 已启用的条目（供绑定摘要） */
+  enabledCorpusEntries(): Promise<CorpusEntry[]>;
+  enabledCorpusSkills(): Promise<CorpusSkill[]>;
+
   /** 重新检查当前项目里原图是否还在，返回缺失的 version id */
   refreshMissingVersions(): Promise<string[]>;
 

@@ -1,4 +1,5 @@
 import { ELEMENT_CATEGORIES, type BlockDraft, type ElementCategory, type ElementDraft, type PromptDraft, type ThemeDraft } from '../../../shared/assistant';
+import { emptyCorpusBindings, type CorpusBindings } from '../../../shared/designCorpus';
 import { DEFAULT_PROMPT_SETTINGS, type PromptSettings } from '../../../shared/generation';
 import {
   blockRelativeRect,
@@ -51,6 +52,22 @@ export interface DocState {
   readonly regions: readonly Region[];
   /** 生效主题卡；它的规则会附加到每一次生成 */
   readonly activeThemeCardId: string | null;
+  /** 本项目采用的规范条目绑定 */
+  readonly corpusBindings: CorpusBindings;
+}
+
+export function emptyDocState(regions: readonly Region[] = []): DocState {
+  return {
+    cards: [],
+    regions: regions.length ? regions : [],
+    activeThemeCardId: null,
+    corpusBindings: emptyCorpusBindings(),
+  };
+}
+
+/** 更新项目的沉淀附加绑定 */
+export function setCorpusBindings(state: DocState, bindings: CorpusBindings): DocState {
+  return { ...state, corpusBindings: bindings };
 }
 
 const NEW_CARD_GAP = 40;
@@ -364,6 +381,7 @@ export function createPromptCard(
     settings: { ...DEFAULT_PROMPT_SETTINGS },
     groupId: null,
     purpose: null,
+    corpusRun: null,
     styleRefCardId: null,
   };
   return { state: addCards(state, [card]), card };
@@ -599,6 +617,7 @@ export function applyAssistantDrafts(
       settings: { ...DEFAULT_PROMPT_SETTINGS },
       groupId: null,
       purpose: null,
+      corpusRun: null,
       styleRefCardId: null,
     };
     y += PROMPT_CARD_HEIGHT + DRAFT_COLUMN_GAP;
@@ -1264,6 +1283,7 @@ export function applyBlockPrompts(
       settings: { ...DEFAULT_PROMPT_SETTINGS, count: 1 },
       groupId: crop.groupId,
       purpose: null,
+      corpusRun: null,
       styleRefCardId: null,
     };
     prompts.push(card);
@@ -1332,6 +1352,7 @@ export function applyElementList(
         settings: { count: 1, size: ELEMENT_SIZE[draft.category], quality: 'medium', useTheme: true, feelings: [] },
         groupId,
         purpose: 'element',
+        corpusRun: null,
         styleRefCardId: null,
       };
       cards.push(benchmark ? withStyleRef(prompt, benchmark) : prompt);
@@ -1590,6 +1611,34 @@ export const WIREFRAME_PROMPT = [
 
 const WIREFRAME_SETTINGS: PromptSettings = { count: 1, size: 'match', quality: 'medium', useTheme: false, feelings: [] };
 
+const CORPUS_REFINE_SETTINGS: PromptSettings = { count: 1, size: 'match', quality: 'medium', useTheme: true, feelings: [] };
+
+/** 在图像卡右侧建「按沉淀重构」提示词卡并记下本次用到的条目/技能 */
+export function createCorpusRefinePrompt(
+  state: DocState,
+  imageCardId: string,
+  text: string,
+  corpusRun: { entryIds: string[]; skillId: string | null },
+  makeId: () => string,
+): { state: DocState; promptId: string } | null {
+  if (!state.cards.some((card) => card.id === imageCardId && isImageCard(card))) return null;
+  const created = createPromptCard(state, [imageCardId], { x: 0, y: 0 }, makeId);
+  const promptId = created.card.id;
+  const next = mapCards(created.state, (card) =>
+    card.id === promptId && isPromptCard(card)
+      ? {
+          ...card,
+          name: '按沉淀重构',
+          text,
+          settings: { ...CORPUS_REFINE_SETTINGS },
+          purpose: 'corpusRefine' as const,
+          corpusRun: { entryIds: [...corpusRun.entryIds], skillId: corpusRun.skillId },
+        }
+      : card,
+  );
+  return { state: next, promptId };
+}
+
 /** 在图像卡右侧建一张转线框提示词卡：固定提示词、绑定这张图、不附加主题规则 */
 export function createWireframePrompt(
   state: DocState,
@@ -1715,6 +1764,50 @@ function pageWireframeChain(
 /** 这张图像卡是不是某张转线框提示词卡的输出 */
 export function isWireframeOutput(state: DocState, imageCardId: string): boolean {
   return state.cards.some((card) => isPromptCard(card) && card.purpose === 'wireframe' && card.outputCardId === imageCardId);
+}
+
+/** 这张图像卡是不是「按沉淀重构」的输出（可打分晋升） */
+export function isCorpusRefineOutput(state: DocState, imageCardId: string): boolean {
+  return state.cards.some((card) => isPromptCard(card) && card.purpose === 'corpusRefine' && card.outputCardId === imageCardId);
+}
+
+/** 产出这张图的按沉淀重构提示词卡 */
+export function corpusRefinePromptOf(state: DocState, imageCardId: string): PromptCard | null {
+  const prompt = state.cards.find((card) => isPromptCard(card) && card.purpose === 'corpusRefine' && card.outputCardId === imageCardId);
+  return prompt && isPromptCard(prompt) ? prompt : null;
+}
+
+/**
+ * 从页面框发起按沉淀重构：优先用 baseCardId；否则把底稿复制成图像卡再改图。
+ * 不改页面框底稿（与转线框不同）。
+ */
+export function corpusRefineFromPage(
+  state: DocState,
+  pageId: string,
+  text: string,
+  corpusRun: { entryIds: string[]; skillId: string | null },
+  makeId: () => string,
+): { state: DocState; promptId: string } | null {
+  const page = state.cards.find((card): card is PageCard => card.id === pageId && isPageCard(card));
+  if (!page?.base) return null;
+  if (page.baseCardId && state.cards.some((card) => card.id === page.baseCardId && isImageCard(card))) {
+    return createCorpusRefinePrompt(state, page.baseCardId, text, corpusRun, makeId);
+  }
+  const version = page.base;
+  const size = cardSizeFor(version, WIREFRAME_SOURCE_EDGE);
+  const source: ImageCard = {
+    kind: 'image',
+    id: makeId(),
+    name: `${page.name} · 重构底稿`,
+    x: page.x - size.width - CHAIN_GAP - PROMPT_CARD_WIDTH - CHAIN_GAP,
+    y: page.y,
+    width: size.width,
+    height: size.height,
+    versions: [version],
+    currentVersionId: version.id,
+    groupId: null,
+  };
+  return createCorpusRefinePrompt(addCards(state, [source]), source.id, text, corpusRun, makeId);
 }
 
 /** 换底稿：跟随原型尺寸的页面框高度按新比例走；baseSource 为 null 时保留原来的底稿来源 */

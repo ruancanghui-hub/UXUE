@@ -16,7 +16,7 @@ import {
 
 let counter = 0;
 const makeId = (): string => `s-${++counter}`;
-const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 
 function version(id: string, width: number, height: number): Version {
   return { id, file: `assets/${id}.png`, width, height, createdAt: '2026-01-01T00:00:00.000Z', origin: 'import' };

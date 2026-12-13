@@ -64,6 +64,7 @@ describe('parseProject', () => {
       settings: { count: 4, size: 'match', quality: 'high', useTheme: true, feelings: [] },
       groupId: null,
       purpose: null,
+      corpusRun: null,
       styleRefCardId: null,
     });
   });

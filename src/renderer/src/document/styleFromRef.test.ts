@@ -14,7 +14,7 @@ let n = 0;
 const makeId = (): string => `s-${++n}`;
 
 function empty(): DocState {
-  return { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+  return { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 }
 
 function version(id: string): Version {

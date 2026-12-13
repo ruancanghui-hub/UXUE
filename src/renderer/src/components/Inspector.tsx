@@ -60,6 +60,7 @@ import {
   blockHasOutput,
   currentStyleBenchmark,
   elementPrompts,
+  isCorpusRefineOutput,
   isWireframeOutput,
   pageBlocks,
   pageDecors,
@@ -126,8 +127,16 @@ interface InspectorProps {
   exports: ReadonlyMap<string, ExportResult | 'running' | { error: string }>;
   blockActions: BlockActions;
   wireframeActions: WireframeActions;
+  corpusActions: CorpusActions;
   themeMarkdownActions: ThemeMarkdownActions;
   elementActions: ElementActions;
+}
+
+/** 按沉淀重构与打分晋升 */
+export interface CorpusActions {
+  refineImage(imageCardId: string): void;
+  refinePage(pageId: string): void;
+  scoreAndMaybePromote(imageCardId: string, score: number): void;
 }
 
 /** 素材清单：list 走助手；setBenchmark 传 null 是取消风格基准 */
@@ -413,6 +422,7 @@ function ImageInfo(props: InspectorProps & { card: ImageCard }) {
 
       <PlaceInPage {...props} />
 
+      <CorpusRefineSection {...props} />
       <WireframeSection {...props} />
 
       <StyleFromRefSection {...props} />
@@ -472,6 +482,7 @@ function PromptInfo(props: InspectorProps & { card: PromptCard; textareaRef: Rea
         <div className="panel-title">
           提示词卡 {card.purpose === 'element' && <span className="lock-badge">素材清单</span>}
           {card.purpose === 'wireframe' && <span className="lock-badge">转线框</span>}
+          {card.purpose === 'corpusRefine' && <span className="lock-badge">按沉淀重构</span>}
         </div>
         <NameInput id={card.id} name={card.name} onRename={props.onRename} label="提示词卡名称" />
         {card.purpose === 'element' && <StyleRefLine {...props} />}
@@ -640,6 +651,41 @@ function StyleBenchmarkSection(props: InspectorProps & { card: ImageCard }) {
   );
 }
 
+function CorpusRefineSection(props: InspectorProps & { card: ImageCard }) {
+  const { card, state, corpusActions } = props;
+  const refineOut = isCorpusRefineOutput(state, card.id);
+  const missing = props.missingVersionIds.has(card.currentVersionId);
+  const [score, setScore] = useState(7);
+  return (
+    <section className="inspector-section">
+      <div className="panel-title">设计沉淀</div>
+      <p className="hint">按已启用的重构技能（或内置默认）改图出新版本；仅对该结果打分，≥6 可晋升沉淀。</p>
+      <div className="button-row tight">
+        <button disabled={missing} onClick={() => corpusActions.refineImage(card.id)}>
+          按沉淀重构
+        </button>
+      </div>
+      {refineOut && (
+        <div className="corpus-score">
+          <label>
+            打分
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={score}
+              onChange={(e) => setScore(Math.min(10, Math.max(1, Number(e.target.value) || 1)))}
+            />
+          </label>
+          <button type="button" onClick={() => corpusActions.scoreAndMaybePromote(card.id, score)}>
+            提交分数
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function WireframeSection(props: InspectorProps & { card: ImageCard }) {
   const { card, state, wireframeActions } = props;
   const wireframe = isWireframeOutput(state, card.id);
@@ -771,6 +817,9 @@ function PageInfo(props: InspectorProps & { card: PageCard }) {
             <button disabled={!!card.wireframePromptId} onClick={() => props.wireframeActions.fromPage(card.id)}>
               {card.wireframePromptId ? '转线框中…' : '转线框'}
             </button>
+          )}
+          {card.base && (
+            <button onClick={() => props.corpusActions.refinePage(card.id)}>按沉淀重构</button>
           )}
         </div>
         {card.wireframePromptId && <p className="hint">线框出图后会自动换成这里的低保真原型。</p>}

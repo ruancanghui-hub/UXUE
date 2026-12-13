@@ -1,3 +1,4 @@
+import { corpusSuffix, type CorpusBindings } from './designCorpus';
 import { renderPrompt } from './generation';
 import {
   currentVersion,
@@ -16,6 +17,7 @@ import { feelingSuffix } from './uiFeelings';
 export interface DocLike {
   cards: readonly CanvasCard[];
   activeThemeCardId: string | null;
+  corpusBindings?: CorpusBindings;
 }
 
 /** 生效主题卡（与生成时同一规则） */
@@ -25,14 +27,16 @@ export function activeThemeOf(state: DocLike): ThemeCard | null {
   return card && isThemeCard(card) ? card : null;
 }
 
-/** 当前若提交生成会发出去的全文（提示词正文 + 可选主题后缀 + 可选界面感觉） */
+/** 当前若提交生成会发出去的全文（提示词正文 + 可选主题后缀 + 可选界面感觉 + 可选设计沉淀） */
 export function expectedPromptText(prompt: PromptCard, state: DocLike): string {
   const theme = prompt.settings.useTheme ? activeThemeOf(state) : null;
   const feelings = feelingSuffix(prompt.settings.feelings ?? []);
+  const corpus = corpusSuffix(state.corpusBindings);
   return (
     renderPrompt(prompt.text, 'image').text +
     (theme ? `\n\n${themeSuffix(theme)}` : '') +
-    (feelings ? `\n\n${feelings}` : '')
+    (feelings ? `\n\n${feelings}` : '') +
+    (corpus ? `\n\n${corpus}` : '')
   );
 }
 
@@ -123,5 +127,5 @@ export function regenPromptIdsForSelection(state: DocLike, selectedIds: Readonly
 }
 
 export function projectAsDoc(file: ProjectFile): DocLike {
-  return { cards: file.cards, activeThemeCardId: file.activeThemeCardId };
+  return { cards: file.cards, activeThemeCardId: file.activeThemeCardId, corpusBindings: file.corpusBindings };
 }

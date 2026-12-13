@@ -1,3 +1,4 @@
+import { emptyCorpusBindings, parseCorpusBindings, parseCorpusRun, type CorpusBindings, type CorpusRunMeta } from './designCorpus';
 import { DEFAULT_PROMPT_SETTINGS, MAX_COUNT, MIN_COUNT, QUALITIES, SIZE_OPTIONS, type PromptSettings } from './generation';
 import { normalizeFeelings } from './uiFeelings';
 
@@ -84,8 +85,10 @@ export interface PromptCard {
   outputCardId: string | null;
   settings: PromptSettings;
   groupId: string | null;
-  /** 特殊用途：wireframe 转线框；sketch 布局草图转线框；element 素材清单里的一项 */
-  purpose: 'wireframe' | 'sketch' | 'element' | null;
+  /** 特殊用途：wireframe 转线框；sketch 布局草图转线框；element 素材清单里的一项；corpusRefine 按沉淀重构 */
+  purpose: 'wireframe' | 'sketch' | 'element' | 'corpusRefine' | null;
+  /** 按沉淀重构时用到的条目/技能，供打分晋升 */
+  corpusRun: CorpusRunMeta | null;
   /** 绑定的风格基准图像卡；有值时它是第 1 个输入 */
   styleRefCardId: string | null;
 }
@@ -462,6 +465,8 @@ export interface ProjectFile {
   cards: CanvasCard[];
   activeThemeCardId: string | null;
   viewport: ViewportState | null;
+  /** 本项目采用的规范条目绑定（摘要缓存供生图/过期检测） */
+  corpusBindings: CorpusBindings;
 }
 
 export const REGION_WIDTH = 12000;
@@ -518,7 +523,14 @@ export function fitRegionHeights(regions: readonly Region[], cards: readonly Can
 }
 
 export function emptyProject(): ProjectFile {
-  return { schemaVersion: PROJECT_SCHEMA_VERSION, regions: defaultRegions(), cards: [], activeThemeCardId: null, viewport: null };
+  return {
+    schemaVersion: PROJECT_SCHEMA_VERSION,
+    regions: defaultRegions(),
+    cards: [],
+    activeThemeCardId: null,
+    viewport: null,
+    corpusBindings: emptyCorpusBindings(),
+  };
 }
 
 export function currentVersion(card: ImageCard): Version {
@@ -705,7 +717,12 @@ export function parseProject(raw: unknown): ParseResult {
   // schema < 3：可叠层仍按「先装饰后引用」画；把该视觉序写回数组，之后靠数组顺序混排
   const orderedCards = raw.schemaVersion < 3 ? migrateLegacyPageStackOrder(cards) : cards;
 
-  return { project: { schemaVersion: PROJECT_SCHEMA_VERSION, regions, cards: orderedCards, activeThemeCardId, viewport }, warnings };
+  const corpusBindings = parseCorpusBindings(raw.corpusBindings);
+
+  return {
+    project: { schemaVersion: PROJECT_SCHEMA_VERSION, regions, cards: orderedCards, activeThemeCardId, viewport, corpusBindings },
+    warnings,
+  };
 }
 
 /** 旧视觉序（每页全部装饰 → 全部引用）写进 cards 里可叠层槽位的相对顺序 */
@@ -973,7 +990,11 @@ function parsePromptCard(value: Record<string, unknown>): PromptCard | null {
       feelings: normalizeFeelings(settings.feelings),
     },
     groupId: parseGroupId(value.groupId),
-    purpose: value.purpose === 'wireframe' || value.purpose === 'sketch' || value.purpose === 'element' ? value.purpose : null,
+    purpose:
+      value.purpose === 'wireframe' || value.purpose === 'sketch' || value.purpose === 'element' || value.purpose === 'corpusRefine'
+        ? value.purpose
+        : null,
+    corpusRun: parseCorpusRun(value.corpusRun),
     styleRefCardId: typeof value.styleRefCardId === 'string' ? value.styleRefCardId : null,
   };
 }

@@ -1,7 +1,8 @@
 import type { PromptTemplate } from './api';
+import { emptyCorpus, parseDesignCorpus, type DesignCorpusFile } from './designCorpus';
 import type { PromptSettings } from './generation';
 
-/** 换电脑用的配置文件：模型设置 + 明文 API Key + 提示词模板库 */
+/** 换电脑用的配置文件：模型设置 + 明文 API Key + 提示词模板库 + 设计沉淀库 */
 export const CONFIG_FORMAT = 'anye-config';
 export const CONFIG_VERSION = 1;
 export const CONFIG_FILE_NAME = '暗夜精灵配置.json';
@@ -33,17 +34,34 @@ export interface ConfigExport {
   settings: ConfigSettings;
   keys: ConfigKeys;
   templates: PromptTemplate[];
+  /** 设计沉淀库；旧配置文件可能没有 */
+  corpus: DesignCorpusFile;
 }
 
 export interface ConfigImportResult {
   keyCount: number;
   templateCount: number;
+  corpusCount: number;
 }
 
-export function buildConfigExport(settings: ConfigSettings, keys: ConfigKeys, templates: PromptTemplate[], now = new Date()): ConfigExport {
+export function buildConfigExport(
+  settings: ConfigSettings,
+  keys: ConfigKeys,
+  templates: PromptTemplate[],
+  corpus: DesignCorpusFile = emptyCorpus(),
+  now = new Date(),
+): ConfigExport {
   const picked: ConfigSettings = {};
   for (const key of CONFIG_SETTING_KEYS) if (typeof settings[key] === 'string') picked[key] = settings[key];
-  return { format: CONFIG_FORMAT, version: CONFIG_VERSION, exportedAt: now.toISOString(), settings: picked, keys, templates };
+  return {
+    format: CONFIG_FORMAT,
+    version: CONFIG_VERSION,
+    exportedAt: now.toISOString(),
+    settings: picked,
+    keys,
+    templates,
+    corpus: parseDesignCorpus(corpus),
+  };
 }
 
 /**
@@ -69,6 +87,8 @@ export function parseConfigExport(raw: unknown): ConfigExport {
     return [template];
   });
 
+  const corpus = value.corpus !== undefined ? parseDesignCorpus(value.corpus) : emptyCorpus();
+
   return {
     format: CONFIG_FORMAT,
     version: CONFIG_VERSION,
@@ -76,6 +96,7 @@ export function parseConfigExport(raw: unknown): ConfigExport {
     settings,
     keys: { openai: key('openai'), siliconflow: key('siliconflow'), newapi: key('newapi') },
     templates,
+    corpus,
   };
 }
 

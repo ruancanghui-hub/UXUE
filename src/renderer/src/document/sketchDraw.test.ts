@@ -22,7 +22,7 @@ import {
 
 let counter = 0;
 const makeId = (): string => `d-${++counter}`;
-const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null };
+const empty: DocState = { cards: [], regions: defaultRegions(), activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} } };
 
 function version(id: string, width: number, height: number): Version {
   return { id, file: `assets/${id}.png`, width, height, createdAt: '2026-01-01T00:00:00.000Z', origin: 'import' };
@@ -85,7 +85,7 @@ describe('草图跟着页面框', () => {
 
   it('读回时清掉页面框已不存在的、点数不合法的笔迹', () => {
     const { state } = drawn();
-    const raw = JSON.parse(JSON.stringify({ schemaVersion: PROJECT_SCHEMA_VERSION, regions: state.regions, cards: state.cards, activeThemeCardId: null, viewport: null }));
+    const raw = JSON.parse(JSON.stringify({ schemaVersion: PROJECT_SCHEMA_VERSION, regions: state.regions, cards: state.cards, activeThemeCardId: null, corpusBindings: { entryIds: [], summaries: {} }, viewport: null }));
     raw.cards.push({ kind: 'stroke', id: 'bad', x: 0, y: 0, width: 1, height: 1, pageId: 'p', points: [0, 0, 1], lineWidth: 2 });
     raw.cards.push({ kind: 'sketchText', id: 'orphan', x: 0, y: 0, width: 10, height: 10, pageId: 'gone', text: 'x', fontSize: 'md' });
     const { project } = parseProject(raw);

@@ -37,6 +37,7 @@ export class ProjectSession {
         cards: opened.file.cards,
         regions: opened.file.regions,
         activeThemeCardId: opened.file.activeThemeCardId,
+        corpusBindings: opened.file.corpusBindings,
       },
       fitRegionsToContent,
     );
@@ -81,6 +82,7 @@ export class ProjectSession {
       cards: [...state.cards],
       activeThemeCardId: state.activeThemeCardId,
       viewport: this.viewport,
+      corpusBindings: state.corpusBindings,
     };
   }
 

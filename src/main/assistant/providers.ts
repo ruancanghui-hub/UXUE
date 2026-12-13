@@ -3,9 +3,11 @@ import {
   ASSISTANT_MAX_BLOCKS,
   ASSISTANT_MAX_PROMPTS,
   ASSISTANT_SCHEMA,
+  CORPUS_CRYSTALLIZE_SCHEMA,
   assistantCostUsd,
   normalizeBlockCoordinates,
   sanitizeAssistantOutput,
+  sanitizeCorpusCrystallize,
   type AssistantRequest,
   type AssistantResponse,
   type BlockDraft,
@@ -69,7 +71,21 @@ const INSTRUCTIONS = `你是「暗夜精灵」里的设计助手，帮设计师�
 不是拆解任务时 blocks 给空数组；不是列素材清单任务时 elements 给空数组。
 reply 用一两句中文说明你做了什么。`;
 
-const TASK_LABELS = { chat: '普通对话', decompose: '拆解', blockPrompts: '为区块写提示词', elementList: '列素材清单' } as const;
+const CORPUS_INSTRUCTIONS = `你是设计规范策展人。用户会提供一段「规范原料」（高级 UI 规范提示或设计规范文稿）。
+请结晶成可复用的规范条目与重构技能，供设计工具沉淀。
+
+规则：
+- entries：1–3 条。每条 title 短、summary≤80 字（可直接拼进生图提示）、tokens 填色/字/圆角/间距（没有就写空串）、principles 与 donts 各 2–6 条短句。
+- skills：1 条（必要时 2 条）。workflowMd 是完整工作流：先指出最不达标的问题，再给 Token，再给改图指令；boundEntryIndexes 指向本次 entries 下标。
+- 不要输出与原料无关的空话；reply 用一两句中文说明抽出了什么。`;
+
+const TASK_LABELS = {
+  chat: '普通对话',
+  decompose: '拆解',
+  blockPrompts: '为区块写提示词',
+  elementList: '列素材清单',
+  crystallizeCorpus: '结晶设计沉淀',
+} as const;
 /** 区块截图本来就小，缩到长边 512 就够看清 */
 const BLOCK_IMAGE_EDGE = 512;
 /** 拆解时把原型放大或缩小到长边 1024：太小的截图模型看不清图标边界 */
@@ -88,6 +104,10 @@ export class OpenAIAssistant implements AssistantProvider {
   async ask(request: AssistantRequest, model: string, signal: AbortSignal): Promise<AssistantResponse> {
     const apiKey = this.getApiKey();
     if (!apiKey) throw new Error('还没有设置 OpenAI API Key，请在“设置”里填写，或切换到本地模拟');
+
+    if (request.task === 'crystallizeCorpus') {
+      return this.crystallize(request, model, apiKey, signal);
+    }
 
     const images = await Promise.all(
       request.images.map((image) =>
@@ -146,6 +166,59 @@ export class OpenAIAssistant implements AssistantProvider {
       costUsd: usage ? assistantCostUsd(model, usage.input_tokens ?? 0, usage.output_tokens ?? 0) : 0,
     };
   }
+
+  private async crystallize(
+    request: AssistantRequest,
+    model: string,
+    apiKey: string,
+    signal: AbortSignal,
+  ): Promise<AssistantResponse> {
+    const response = await httpFetch('请求 OpenAI 结晶沉淀', OPENAI_RESPONSES, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        instructions: CORPUS_INSTRUCTIONS,
+        input: [{ role: 'user', content: [{ type: 'input_text', text: `规范原料：\n${request.message}` }] }],
+        text: { format: { type: 'json_schema', name: 'corpus_crystallize', strict: true, schema: CORPUS_CRYSTALLIZE_SCHEMA } },
+        max_output_tokens: 8000,
+        store: false,
+      }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+    });
+    const json = (await response.json().catch(() => null)) as OpenAIResponse | null;
+    if (!response.ok) {
+      throw new Error(json?.error?.message ? `OpenAI：${json.error.message}` : `OpenAI 返回 HTTP ${response.status}`);
+    }
+    if (json?.status === 'incomplete') {
+      throw new Error(`结晶没有写完（${json.incomplete_details?.reason ?? '原因未知'}），可缩短原料再试`);
+    }
+    const parts = (json?.output ?? []).filter((item) => item.type === 'message').flatMap((item) => item.content ?? []);
+    const refusal = parts.find((part) => part.type === 'refusal');
+    if (refusal) throw new Error(`模型拒绝了这个请求：${refusal.refusal ?? ''}`);
+    const text = parts.find((part) => part.type === 'output_text')?.text;
+    if (!text) throw new Error('OpenAI 没有返回内容');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new Error('OpenAI 返回的不是合法的 JSON');
+    }
+    const usage = json?.usage;
+    const crystallized = sanitizeCorpusCrystallize(parsed);
+    return {
+      reply: crystallized.reply,
+      theme: null,
+      prompts: [],
+      blocks: [],
+      elements: [],
+      corpusEntries: crystallized.corpusEntries,
+      corpusSkills: crystallized.corpusSkills,
+      provider: 'openai',
+      model,
+      costUsd: usage ? assistantCostUsd(model, usage.input_tokens ?? 0, usage.output_tokens ?? 0) : 0,
+    };
+  }
 }
 
 /**
@@ -163,6 +236,44 @@ export class NewApiAssistant implements AssistantProvider {
     const apiKey = this.getApiKey();
     if (!apiKey) throw new Error('还没有设置 NewAPI Key，请在“设置”里填写，或切换到本地模拟');
     const base = normalizeOpenAICompatibleBaseUrl(this.getBaseUrl());
+
+    if (request.task === 'crystallizeCorpus') {
+      const response = await httpFetch('请求 NewAPI 结晶沉淀', `${base}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: 'system',
+              content: `${CORPUS_INSTRUCTIONS}\n\n只输出一个 JSON 对象，不要 Markdown 代码块。必须符合：${JSON.stringify(CORPUS_CRYSTALLIZE_SCHEMA)}`,
+            },
+            { role: 'user', content: `规范原料：\n${request.message}` },
+          ],
+          max_tokens: 8000,
+        }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+      });
+      const json = (await response.json().catch(() => null)) as ChatCompletionResponse | null;
+      if (!response.ok) throw new Error(newApiErrorMessage(json?.error?.message, response.status));
+      const text = messageText(json?.choices?.[0]?.message?.content);
+      if (!text) throw new Error('NewAPI 没有返回内容');
+      const parsed = extractJsonObject(text);
+      if (parsed === null) throw new Error('NewAPI 返回的不是合法的 JSON，可以换一个对话模型再试');
+      const crystallized = sanitizeCorpusCrystallize(parsed);
+      return {
+        reply: crystallized.reply,
+        theme: null,
+        prompts: [],
+        blocks: [],
+        elements: [],
+        corpusEntries: crystallized.corpusEntries,
+        corpusSkills: crystallized.corpusSkills,
+        provider: 'newapi',
+        model,
+        costUsd: 0,
+      };
+    }
 
     const images = await Promise.all(
       request.images.map((image) =>
@@ -374,7 +485,50 @@ export class MockAssistant implements AssistantProvider {
       });
     });
     const message = request.message;
-    const base = { provider: 'mock' as const, model: 'local-mock', costUsd: 0, blocks: [] as BlockDraft[], elements: [] as ElementDraft[] };
+    const base = {
+      provider: 'mock' as const,
+      model: 'local-mock',
+      costUsd: 0,
+      blocks: [] as BlockDraft[],
+      elements: [] as ElementDraft[],
+      corpusEntries: [],
+      corpusSkills: [],
+    };
+
+    if (request.task === 'crystallizeCorpus') {
+      const title = /Apple|HIG|iOS|苹果/.test(message) ? '旗舰克制 · 系统层级' : '通用旗舰克制';
+      return {
+        ...base,
+        reply: '（本地模拟）已从规范原料抽出 1 条规范条目和 1 个重构技能。',
+        theme: null,
+        prompts: [],
+        corpusEntries: [
+          {
+            title,
+            summary: '用留白与背景色差分层；大标题导航；每屏一个主 CTA；顶底栏半透明材质。',
+            tokens: {
+              colors: '底 #F2F2F7 · 卡 #FFFFFF · 次级灰 #8E8E93 · 主色按品牌',
+              typography: '大标题 34 Bold；标题 17 Semibold；辅助 13',
+              radius: '16–20pt',
+              spacing: '区块间充足留白，忌密排',
+            },
+            principles: ['剔除装饰边框与重阴影', '核心数据等宽加粗', '高频操作靠下半屏'],
+            donts: ['多主按钮抢视线', '细分割线堆叠', '图标线宽不一'],
+          },
+        ],
+        corpusSkills: [
+          {
+            title: `${title} · 重构`,
+            workflowMd: [
+              '1. 指出最不旗舰的 3 个问题。',
+              '2. 给出色/字/圆角/间距 Token。',
+              '3. 按克制留白与单 CTA 重构整页高保真，保留原文字。',
+            ].join('\n'),
+            boundEntryIndexes: [0],
+          },
+        ],
+      };
+    }
 
     if (request.task === 'elementList') {
       const cues = (request.activeTheme?.match(/视觉线索：(.+)/)?.[1] ?? '主体物件、品牌形象').split('、').map((c) => c.trim()).filter(Boolean);
