@@ -43,6 +43,7 @@ export function buildMenu(recent: RecentProject[], send: (command: MenuCommand) 
         },
         { type: 'separator' },
         item('导入图片…', 'importImages', 'CmdOrCtrl+Shift+K'),
+        item('导入界面图谱…', 'importUiMap', 'CmdOrCtrl+Shift+U'),
         { type: 'separator' },
         { role: 'close', label: '关闭窗口' },
       ],
@@ -81,6 +82,7 @@ export function buildMenu(recent: RecentProject[], send: (command: MenuCommand) 
       submenu: [
         item('从低保真原型新建页面框…', 'newPageFromLowFi', 'CmdOrCtrl+Shift+L'),
         canvasKey('新建空白页面框', 'newBlankPage', 'F'),
+        item('转线框接力（选中的页面框）', 'wireframeRelay'),
         { type: 'separator' },
         item('导出选中的页面', 'exportPage', 'CmdOrCtrl+Shift+E'),
       ],

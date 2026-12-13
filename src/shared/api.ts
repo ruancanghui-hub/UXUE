@@ -117,10 +117,29 @@ export interface ImportResult {
   errors: { name: string; message: string }[];
 }
 
+/** 从源工程 design/ui-map 读出的导入计划（主进程组好路径） */
+export interface UiMapImportPlanDto {
+  uiMapDir: string;
+  baseUrl?: string;
+  status?: string;
+  screens: Array<{
+    id: string;
+    title: string;
+    path: string;
+    relation?: string;
+    groupId: string;
+    groupTitle: string;
+    file: string;
+  }>;
+  overviewFile: string | null;
+  missing: string[];
+}
+
 export type MenuCommand =
   | 'newProject'
   | 'openProject'
   | 'importImages'
+  | 'importUiMap'
   | 'undo'
   | 'redo'
   | 'selectAll'
@@ -153,6 +172,7 @@ export type MenuCommand =
   | 'toggleAssistant'
   | 'newPageFromLowFi'
   | 'toWireframe'
+  | 'wireframeRelay'
   | 'copyThemeMarkdown'
   | 'saveThemeMarkdown'
   | 'newBlankPage'
@@ -170,6 +190,8 @@ export interface AnyeApi {
   saveProject(dir: string, file: ProjectFile): Promise<void>;
   pickImages(): Promise<string[]>;
   importImages(sources: ImportSource[]): Promise<ImportResult>;
+  /** 选 design/ui-map（或源工程根）；取消为 null */
+  pickUiMap(): Promise<UiMapImportPlanDto | null>;
   getPathForFile(file: File): string;
   revealInFinder(path: string): void;
   copyText(text: string): Promise<void>;

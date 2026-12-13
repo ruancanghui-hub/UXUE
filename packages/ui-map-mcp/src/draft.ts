@@ -193,10 +193,12 @@ export async function draftUiMap(root: string, baseUrl?: string): Promise<UiMap>
 
   return {
     version: 1,
+    carrier: 'web',
     baseUrl: baseUrl ?? guessBaseUrl(root, packageJson),
     defaults: {
       viewport: { width: 390, height: 844, deviceScaleFactor: 2 },
-      sticky: 'header'
+      sticky: 'header',
+      crop: { top: 0, right: 0, bottom: 0, left: 0 }
     },
     groups,
     status: 'draft'

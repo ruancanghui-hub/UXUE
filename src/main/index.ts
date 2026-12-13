@@ -290,6 +290,19 @@ function registerIpc(): void {
     });
     return result.canceled ? [] : result.filePaths;
   });
+  ipcMain.handle('ui-map:pick', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '导入界面图谱',
+      message: '选择 design/ui-map 文件夹，或源工程根目录',
+      buttonLabel: '导入图谱',
+      properties: ['openDirectory'],
+    });
+    const selected = result.filePaths[0];
+    if (result.canceled || !selected) return null;
+    const { buildUiMapImportPlan, resolveUiMapDir } = await import('./uiMapPlan');
+    const uiMapDir = await resolveUiMapDir(selected);
+    return buildUiMapImportPlan(uiMapDir);
+  });
   ipcMain.handle('config:export', async (): Promise<string | null> => {
     const result = await dialog.showSaveDialog({
       title: '导出模型配置',

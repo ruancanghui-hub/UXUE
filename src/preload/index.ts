@@ -24,6 +24,7 @@ const api: AnyeApi = {
   saveProject: (dir, file) => ipcRenderer.invoke('project:save', dir, file),
   pickImages: () => ipcRenderer.invoke('images:pick'),
   importImages: (sources) => ipcRenderer.invoke('images:import', sources),
+  pickUiMap: () => ipcRenderer.invoke('ui-map:pick'),
   getPathForFile: (file) => webUtils.getPathForFile(file),
   revealInFinder: (path) => ipcRenderer.send('shell:reveal', path),
   copyText: (text) => ipcRenderer.invoke('clipboard:write', text),

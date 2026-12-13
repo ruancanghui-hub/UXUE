@@ -29,9 +29,11 @@ import {
   setStyleBenchmark,
   updateSketchText,
   wireframeFromPage,
+  wireframeRelayPages,
   layoutNewCards,
   newPageCard,
   placeIntoPage,
+  placeUiMapPages,
   setPagePreset,
   updatePage,
   movePromptInput,
@@ -75,6 +77,7 @@ const PALETTE_COMMANDS: PaletteCommand[] = [
   { id: 'newProject', label: '新建项目…', hint: '⌘N' },
   { id: 'openProject', label: '打开项目…', hint: '⌘O' },
   { id: 'importImages', label: '导入图片…', hint: '⌘⇧K' },
+  { id: 'importUiMap', label: '导入界面图谱…', hint: '⌘⇧U' },
   { id: 'undo', label: '撤销', hint: '⌘Z' },
   { id: 'redo', label: '重做', hint: '⌘⇧Z' },
   { id: 'generate', label: '生成', hint: '⌘↩' },
@@ -103,6 +106,7 @@ const PALETTE_COMMANDS: PaletteCommand[] = [
   { id: 'newBlankPage', label: '新建空白页面框', hint: 'F' },
   { id: 'newPageFromLowFi', label: '从低保真原型新建页面框…', hint: '⌘⇧L' },
   { id: 'toWireframe', label: '转线框（选中的截图或页面框）' },
+  { id: 'wireframeRelay', label: '转线框接力（选中的页面框）' },
   { id: 'copyThemeMarkdown', label: '复制主题说明（Markdown）' },
   { id: 'saveThemeMarkdown', label: '存为主题说明（themes/名字.md）' },
   { id: 'togglePerf', label: '性能面板' },
@@ -318,6 +322,73 @@ export function ProjectApp() {
     [toast],
   );
 
+  /** 从源工程 design/ui-map 导入：按分组建页面框；返回新建页面框 id（供转线框接力） */
+  const importUiMap = useCallback(async (): Promise<string[] | null> => {
+    const current = sessionRef.current;
+    const canvas = engineRef.current;
+    if (!current || !canvas) return null;
+    let plan;
+    try {
+      plan = await window.anye.pickUiMap();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), 'error');
+      return null;
+    }
+    if (!plan) return null;
+    const sources: ImportSource[] = plan.screens.map((s) => ({ kind: 'path', path: s.file }));
+    if (plan.overviewFile) sources.push({ kind: 'path', path: plan.overviewFile });
+    setImporting((n) => n + sources.length);
+    try {
+      const result = await window.anye.importImages(sources);
+      const screenCount = plan.screens.length;
+      const screenVersions = result.versions.slice(0, screenCount);
+      if (screenVersions.length === 0) {
+        toast(describeImportErrors(result) ?? '没有导入任何屏图', 'error');
+        return null;
+      }
+      const items = plan.screens.slice(0, screenVersions.length).map((screen, i) => ({
+        version: screenVersions[i],
+        title: screen.title,
+        relation: screen.relation,
+        groupId: screen.groupId,
+        groupTitle: screen.groupTitle,
+      }));
+      let state = current.doc.get();
+      const placed = placeUiMapPages(state, items, () => crypto.randomUUID());
+      state = placed.state;
+      const overviewVersion = plan.overviewFile ? result.versions[screenCount] : null;
+      if (overviewVersion) {
+        const assets = state.regions.find((r) => r.id === 'assets');
+        const center = assets
+          ? { x: assets.x + Math.min(600, assets.width / 3), y: assets.y + 200 }
+          : canvas.viewCenterWorld();
+        const [overviewCard] = layoutNewCards([overviewVersion], center.x, center.y, () => crypto.randomUUID());
+        if (overviewCard) {
+          overviewCard.name = '图谱总览';
+          state = addCards(state, [overviewCard]);
+        }
+      }
+      current.doc.apply('导入界面图谱', state);
+      current.selection.set(placed.pageIds);
+      canvas.flyToRegion('pages');
+      if (placed.pageIds[0]) canvas.zoomToCard(placed.pageIds[0]);
+      const missingNote = plan.missing.length ? `；缺图跳过 ${plan.missing.length} 屏` : '';
+      const err = describeImportErrors(result);
+      toast(
+        err
+          ? `已导入 ${placed.pageIds.length} 个页面框；${err}${missingNote}`
+          : `已导入界面图谱：${placed.pageIds.length} 个页面框${missingNote}`,
+        err ? 'error' : undefined,
+      );
+      return placed.pageIds;
+    } catch (error) {
+      toast(`导入界面图谱失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+      return null;
+    } finally {
+      setImporting((n) => n - sources.length);
+    }
+  }, [toast]);
+
   const importAsVersion = useCallback(
     async (cardId: string) => {
       const current = sessionRef.current;
@@ -429,6 +500,25 @@ export function ProjectApp() {
       for (const id of promptIds) await generate(id);
     },
     [generate],
+  );
+
+  /** 对一批页面框建转线框链并顺序生成 */
+  const runWireframeRelay = useCallback(
+    async (pageIds: string[], undoLabel = '转线框接力') => {
+      const current = sessionRef.current;
+      if (!current || pageIds.length === 0) return 0;
+      const relayed = wireframeRelayPages(current.doc.get(), pageIds, () => crypto.randomUUID());
+      if (relayed.promptIds.length === 0) {
+        toast('没有可转线框的页面框（需要有底稿，且未在转线框中）');
+        return 0;
+      }
+      current.doc.apply(undoLabel, relayed.state);
+      current.selection.set(relayed.startedPageIds);
+      toast(`转线框接力：${relayed.promptIds.length} 页排队生成`);
+      await regenDownstream(relayed.promptIds);
+      return relayed.promptIds.length;
+    },
+    [regenDownstream, toast],
   );
 
   // ───────────── 页面 ─────────────
@@ -560,6 +650,24 @@ export function ProjectApp() {
         case 'importImages':
           await importInto(await pickImageSources());
           break;
+        case 'importUiMap': {
+          const pageIds = await importUiMap();
+          if (pageIds?.length) await runWireframeRelay(pageIds);
+          break;
+        }
+        case 'wireframeRelay': {
+          if (typing) break;
+          const pageIds = current.doc
+            .get()
+            .cards.filter((card) => current.selection.has(card.id) && isPageCard(card))
+            .map((card) => card.id);
+          if (pageIds.length === 0) {
+            toast('先选中一个或多个有底稿的页面框');
+            break;
+          }
+          await runWireframeRelay(pageIds);
+          break;
+        }
         case 'undo':
         case 'redo': {
           if (typing) {
@@ -698,7 +806,7 @@ export function ProjectApp() {
         }
       }
     },
-    [createPage, exportPage, generate, importInto, openDir, toast],
+    [createPage, exportPage, generate, importInto, importUiMap, openDir, runWireframeRelay, toast],
   );
 
   useEffect(() => window.anye.onMenuCommand((command) => void handleCommand(command)), [handleCommand]);

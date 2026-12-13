@@ -2,10 +2,14 @@ import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import sharp from 'sharp';
+import { applyCrop, assertDeviceReady, captureDeviceScreen } from './deviceCapture.js';
 import {
   assertCaptureReady,
+  isWebCarrier,
   listScreens,
   loadUiMap,
+  resolveOpenTarget,
+  resolveScreenCrop,
   resolveScreenSticky,
   resolveScreenViewport,
   type StickyMode,
@@ -19,6 +23,8 @@ import { writeUiMapReadme } from './readme.js';
 export type CaptureResult = {
   mapFile: string;
   overviewFile: string;
+  carrier: string;
+  device?: string;
   screens: Array<{ id: string; file: string; width: number; height: number }>;
 };
 
@@ -62,7 +68,7 @@ async function measureSticky(
   }, mode);
 }
 
-/** 按视口步进滚动拼接；去掉与 sticky 重叠的重复带；禁止缩放。 */
+/** 按视口步进滚动拼接；去掉与 sticky 重叠的重复带；禁止缩放。仅 Web。 */
 export async function captureFullPage(
   page: Page,
   viewport: Viewport,
@@ -95,8 +101,7 @@ export async function captureFullPage(
       animations: 'disabled'
     });
 
-    const img = sharp(shot);
-    const meta = await img.metadata();
+    const meta = await sharp(shot).metadata();
     const w = meta.width ?? Math.round(viewport.width * dpr);
     const h = meta.height ?? Math.round(viewport.height * dpr);
     const headerPx = Math.round(header * dpr);
@@ -191,15 +196,12 @@ async function newPageForViewport(
   return { context, page };
 }
 
-export async function captureUiMap(root: string): Promise<CaptureResult> {
-  const paths = resolveUiMapPaths(root);
-  if (!(await fileExists(paths.mapFile))) {
-    throw new Error(`找不到 ${paths.mapFile}，请先 ui_map_draft`);
-  }
-  const map = await loadUiMap(paths.mapFile);
-  assertCaptureReady(map);
-  await ensureUiMapDirs(paths);
-
+async function captureWebScreens(
+  root: string,
+  map: UiMap,
+  paths: UiMapPaths
+): Promise<CaptureResult['screens']> {
+  if (!map.baseUrl) throw new Error('Web 载体需要 baseUrl');
   const browser = await chromium.launch({ headless: true });
   const screensOut: CaptureResult['screens'] = [];
 
@@ -207,9 +209,7 @@ export async function captureUiMap(root: string): Promise<CaptureResult> {
     const probeContext = await browser.newContext();
     try {
       const probe = await probeContext.request.get(map.baseUrl, { timeout: 5000 });
-      if (!probe.ok()) {
-        throw new Error(`HTTP ${probe.status()}`);
-      }
+      if (!probe.ok()) throw new Error(`HTTP ${probe.status()}`);
     } catch (err) {
       throw new Error(
         `预览未就绪：无法打开 ${map.baseUrl}。请先在源工程启动 Web 预览后再采集。(${err instanceof Error ? err.message : String(err)})`
@@ -221,12 +221,14 @@ export async function captureUiMap(root: string): Promise<CaptureResult> {
     for (const screen of listScreens(map)) {
       const viewport = resolveScreenViewport(map, screen);
       const sticky = resolveScreenSticky(map, screen);
+      const crop = resolveScreenCrop(map, screen);
       const { context, page } = await newPageForViewport(browser, map, root, viewport);
       try {
-        const url = new URL(screen.path, map.baseUrl).toString();
+        const url = resolveOpenTarget(map, screen);
         await page.goto(url, { waitUntil: 'networkidle', timeout: 60_000 });
         await sleep(200);
-        const png = await captureFullPage(page, viewport, sticky);
+        let png = await captureFullPage(page, viewport, sticky);
+        png = await applyCrop(png, crop);
         const file = join(paths.screensDir, `${screen.id}.png`);
         await sharp(png).png().toFile(file);
         const meta = await sharp(file).metadata();
@@ -243,6 +245,60 @@ export async function captureUiMap(root: string): Promise<CaptureResult> {
   } finally {
     await browser.close();
   }
+  return screensOut;
+}
+
+async function captureNativeScreens(
+  map: UiMap,
+  paths: UiMapPaths
+): Promise<{ screens: CaptureResult['screens']; device?: string }> {
+  const ready = await assertDeviceReady(map);
+  const screensOut: CaptureResult['screens'] = [];
+  const screenshotOnly = process.env.UI_MAP_SCREENSHOT_ONLY === '1';
+
+  for (const screen of listScreens(map)) {
+    const target = resolveOpenTarget(map, screen);
+    const crop = resolveScreenCrop(map, screen);
+    const png = await captureDeviceScreen({
+      carrier: map.carrier,
+      device: map.device,
+      target,
+      bundleId: map.bundleId,
+      androidPackage: map.androidPackage,
+      crop,
+      screenshotOnly
+    });
+    const file = join(paths.screensDir, `${screen.id}.png`);
+    await sharp(png).png().toFile(file);
+    const meta = await sharp(file).metadata();
+    screensOut.push({
+      id: screen.id,
+      file,
+      width: meta.width ?? 0,
+      height: meta.height ?? 0
+    });
+  }
+  return { screens: screensOut, device: ready.device };
+}
+
+export async function captureUiMap(root: string): Promise<CaptureResult> {
+  const paths = resolveUiMapPaths(root);
+  if (!(await fileExists(paths.mapFile))) {
+    throw new Error(`找不到 ${paths.mapFile}，请先 ui_map_draft`);
+  }
+  const map = await loadUiMap(paths.mapFile);
+  assertCaptureReady(map);
+  await ensureUiMapDirs(paths);
+
+  let screensOut: CaptureResult['screens'];
+  let device: string | undefined;
+  if (isWebCarrier(map.carrier)) {
+    screensOut = await captureWebScreens(root, map, paths);
+  } else {
+    const native = await captureNativeScreens(map, paths);
+    screensOut = native.screens;
+    device = native.device;
+  }
 
   await writeOverview(map, paths);
   await writeUiMapReadme(map, paths, screensOut);
@@ -250,6 +306,8 @@ export async function captureUiMap(root: string): Promise<CaptureResult> {
   return {
     mapFile: paths.mapFile,
     overviewFile: paths.overviewFile,
+    carrier: map.carrier,
+    device,
     screens: screensOut
   };
 }

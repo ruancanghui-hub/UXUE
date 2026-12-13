@@ -123,6 +123,67 @@ function displayName(version: Version): string {
   return name || '图片';
 }
 
+const UI_MAP_COL_GAP = 160;
+const UI_MAP_ROW_GAP = 80;
+
+export type UiMapPageItem = {
+  version: Version;
+  title: string;
+  relation?: string;
+  groupId: string;
+  groupTitle: string;
+};
+
+/** 按界面图谱分组分列摆页面框；底稿来源一律借鉴截图。 */
+export function placeUiMapPages(
+  state: DocState,
+  items: UiMapPageItem[],
+  makeId: () => string,
+): { state: DocState; pageIds: string[] } {
+  if (items.length === 0) return { state, pageIds: [] };
+  const region = state.regions.find((r) => r.id === 'pages') ?? state.regions[state.regions.length - 1];
+  const existingPages = state.cards.filter(isPageCard);
+  let originX = existingPages.length
+    ? Math.max(...existingPages.map((p) => p.x + p.width)) + UI_MAP_COL_GAP
+    : (region?.x ?? 0) + PAGE_GAP;
+  const originY = existingPages.length
+    ? Math.min(...existingPages.map((p) => p.y))
+    : (region?.y ?? 0) + PAGE_GAP;
+
+  const groups: { groupTitle: string; items: UiMapPageItem[] }[] = [];
+  for (const item of items) {
+    const last = groups[groups.length - 1];
+    if (last && last.groupTitle === item.groupTitle) last.items.push(item);
+    else groups.push({ groupTitle: item.groupTitle, items: [item] });
+  }
+
+  const pages: PageCard[] = [];
+  let colX = originX;
+  for (const group of groups) {
+    let y = originY;
+    let colWidth = 0;
+    for (const item of group.items) {
+      const draft = newPageCard(state, {
+        id: makeId(),
+        name: item.relation ? `${item.title}（${item.relation}）` : item.title,
+        base: item.version,
+      });
+      const page: PageCard = {
+        ...draft,
+        x: colX,
+        y,
+        baseSource: 'borrowed',
+        baseCardId: null,
+      };
+      pages.push(page);
+      colWidth = Math.max(colWidth, page.width);
+      y += page.height + UI_MAP_ROW_GAP;
+    }
+    colX += colWidth + UI_MAP_COL_GAP;
+  }
+  return { state: addCards(state, pages), pageIds: pages.map((p) => p.id) };
+}
+
 export function addCards(state: DocState, cards: CanvasCard[]): DocState {
   return { ...state, cards: [...state.cards, ...cards] };
 }
@@ -1373,6 +1434,37 @@ export function wireframeFromPage(
   const page = state.cards.find((card): card is PageCard => card.id === pageId && isPageCard(card));
   if (!page?.base) return null;
   return pageWireframeChain(state, page, page.base, `${page.name} · 原截图`, 'wireframe', makeId);
+}
+
+/**
+ * 转线框接力：对多个页面框依次建转线框链（跳过无底稿或已在转线框中的）。
+ * 返回要排队生成的提示词卡 id 列表。
+ */
+export function wireframeRelayPages(
+  state: DocState,
+  pageIds: readonly string[],
+  makeId: () => string,
+): { state: DocState; promptIds: string[]; startedPageIds: string[]; skipped: string[] } {
+  let next = state;
+  const promptIds: string[] = [];
+  const startedPageIds: string[] = [];
+  const skipped: string[] = [];
+  for (const pageId of pageIds) {
+    const page = next.cards.find((card): card is PageCard => card.id === pageId && isPageCard(card));
+    if (!page?.base || page.wireframePromptId) {
+      skipped.push(pageId);
+      continue;
+    }
+    const created = wireframeFromPage(next, pageId, makeId);
+    if (!created) {
+      skipped.push(pageId);
+      continue;
+    }
+    next = created.state;
+    promptIds.push(created.promptId);
+    startedPageIds.push(pageId);
+  }
+  return { state: next, promptIds, startedPageIds, skipped };
 }
 
 export const SKETCH_WIREFRAME_PROMPT = [
