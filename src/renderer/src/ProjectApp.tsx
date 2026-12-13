@@ -3,7 +3,7 @@ import type { ImportSource, MenuCommand, ProjectFsChange, StartupInfo } from '..
 import { PROJECT_HOST } from '../../shared/bench';
 import { planPageExport, type ExportResult } from '../../shared/export';
 import type { GenerationConfig, PromptSettings } from '../../shared/generation';
-import { isImageCard, isPageCard, type PageCard, type RegionId } from '../../shared/project';
+import { isImageCard, isPageCard, type ImageCard, type PageCard, type RegionId } from '../../shared/project';
 import { isTyping, type CanvasEngine, type EngineStatus } from './canvas/CanvasEngine';
 import { AssistantPanel } from './components/AssistantPanel';
 import { CanvasView } from './components/CanvasView';
@@ -16,13 +16,17 @@ import { PerfPanel } from './components/PerfPanel';
 import { ProjectTopBar } from './components/ProjectTopBar';
 import { QueuePanel } from './components/QueuePanel';
 import { SettingsDialog } from './components/SettingsDialog';
+import { StyleFromRefDialog } from './components/StyleFromRefDialog';
 import { Welcome } from './components/Welcome';
 import {
   addBlock,
   addCards,
   addVersions,
   createPromptCard,
+  createStyleFromRefPrompt,
   createWireframePrompt,
+  duplicatePage,
+  placePagePack,
   fitIntoPage,
   newPageFromImageCard,
   setPageBaseFromCard,
@@ -107,6 +111,9 @@ const PALETTE_COMMANDS: PaletteCommand[] = [
   { id: 'newPageFromLowFi', label: '从低保真原型新建页面框…', hint: '⌘⇧L' },
   { id: 'toWireframe', label: '转线框（选中的截图或页面框）' },
   { id: 'wireframeRelay', label: '转线框接力（选中的页面框）' },
+  { id: 'styleFromRef', label: '按参考画风生素材…' },
+  { id: 'copyPage', label: '复制此页' },
+  { id: 'exportPagePack', label: '复制页面图（PNG）' },
   { id: 'copyThemeMarkdown', label: '复制主题说明（Markdown）' },
   { id: 'saveThemeMarkdown', label: '存为主题说明（themes/名字.md）' },
   { id: 'togglePerf', label: '性能面板' },
@@ -122,6 +129,7 @@ export function ProjectApp() {
   const [showPerf, setShowPerf] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
+  const [styleFromRef, setStyleFromRef] = useState<{ imageCardId: string; imageName: string } | null>(null);
   const [config, setConfig] = useState<GenerationConfig | null>(null);
   const [jobs, setJobs] = useState<TrackedJob[]>([]);
   const [saveState, setSaveState] = useState<{ state: SaveState; error: string | null }>({ state: 'saved', error: null });
@@ -408,16 +416,6 @@ export function ProjectApp() {
     [toast],
   );
 
-  useEffect(() => {
-    const onPaste = (event: ClipboardEvent): void => {
-      if (isTyping(event.target) || !event.clipboardData || event.clipboardData.files.length === 0) return;
-      event.preventDefault();
-      void sourcesFromFiles(event.clipboardData.files).then((sources) => importInto(sources));
-    };
-    document.addEventListener('paste', onPaste);
-    return () => document.removeEventListener('paste', onPaste);
-  }, [importInto]);
-
   const onDrop = (event: DragEvent): void => {
     event.preventDefault();
     setDropActive(false);
@@ -501,6 +499,185 @@ export function ProjectApp() {
     },
     [generate],
   );
+
+  /** 打开「按参考画风生素材」对话框；无选中图时先导入一张 */
+  const openStyleFromRef = useCallback(
+    async (preferImageId?: string) => {
+      const current = sessionRef.current;
+      const canvas = engineRef.current;
+      if (!current || !canvas) return;
+      const state = current.doc.get();
+      if (preferImageId) {
+        const card = state.cards.find((c) => c.id === preferImageId && isImageCard(c));
+        if (!card || !isImageCard(card)) {
+          toast('找不到这张图像卡', 'error');
+          return;
+        }
+        setStyleFromRef({ imageCardId: card.id, imageName: card.name });
+        return;
+      }
+      const selected = state.cards.filter((card): card is ImageCard => current.selection.has(card.id) && isImageCard(card));
+      if (selected.length > 1) {
+        toast('按参考画风生素材一次只用一张图，请只选中一张');
+        return;
+      }
+      if (selected.length === 1) {
+        setStyleFromRef({ imageCardId: selected[0].id, imageName: selected[0].name });
+        return;
+      }
+      const paths = await window.anye.pickImages();
+      if (paths.length === 0) return;
+      const result = await window.anye.importImages([{ kind: 'path', path: paths[0] }]);
+      if (result.versions.length === 0) {
+        toast('没有导入成图片', 'error');
+        return;
+      }
+      const center = canvas.viewCenterWorld();
+      const cards = layoutNewCards(result.versions, center.x, center.y, () => crypto.randomUUID());
+      current.doc.apply('导入画风输入', addCards(current.doc.get(), cards));
+      const [image] = cards;
+      current.selection.set([image.id]);
+      canvas.zoomToCard(image.id);
+      setStyleFromRef({ imageCardId: image.id, imageName: image.name });
+    },
+    [toast],
+  );
+
+  const confirmStyleFromRef = useCallback(
+    async (content: string, useTheme: boolean) => {
+      const current = sessionRef.current;
+      const canvas = engineRef.current;
+      const pending = styleFromRef;
+      setStyleFromRef(null);
+      if (!current || !canvas || !pending) return;
+      const created = createStyleFromRefPrompt(
+        current.doc.get(),
+        pending.imageCardId,
+        content,
+        { useTheme },
+        () => crypto.randomUUID(),
+      );
+      if (!created) {
+        toast('无法创建提示词卡', 'error');
+        return;
+      }
+      current.doc.apply('按参考画风生素材', created.state);
+      current.selection.set([created.promptId]);
+      canvas.zoomToCard(created.promptId);
+      toast(`已提交「${content.trim()}」生成`);
+      await generate(created.promptId);
+    },
+    [generate, styleFromRef, toast],
+  );
+
+  const copySelectedPage = useCallback((pageId?: string) => {
+    const current = sessionRef.current;
+    if (!current) return;
+    const state = current.doc.get();
+    const targetId =
+      pageId ??
+      state.cards.find((card): card is PageCard => current.selection.has(card.id) && isPageCard(card))?.id;
+    if (!targetId) {
+      toast('请先选中一个页面框');
+      return;
+    }
+    const source = state.cards.find((card): card is PageCard => card.id === targetId && isPageCard(card));
+    const result = duplicatePage(state, targetId, () => crypto.randomUUID());
+    if (!result || !source) {
+      toast('复制此页失败', 'error');
+      return;
+    }
+    current.doc.apply('复制此页', result.state);
+    // 与 ⌘D 一致：只改选中，不 zoomToCard，避免视口「跳走」像没复制
+    current.selection.set([result.pageId]);
+    toast(`已复制「${source.name} 副本」`);
+  }, [toast]);
+
+  const exportSelectedPagePack = useCallback(
+    async (pageId?: string) => {
+      const current = sessionRef.current;
+      if (!current) return;
+      const state = current.doc.get();
+      const page =
+        (pageId ? state.cards.find((card): card is PageCard => card.id === pageId && isPageCard(card)) : null) ??
+        state.cards.find((card): card is PageCard => current.selection.has(card.id) && isPageCard(card));
+      if (!page) {
+        toast('请先选中一个页面框');
+        return;
+      }
+      try {
+        const plan = planPageExport(page, state.cards);
+        // 剪贴板要看得见画面：始终带上底稿（与「导出」默认可不带低保真不同）
+        if (page.base) plan.base = { file: page.base.file };
+        const result = await window.anye.copyPagePng(current.dir, plan);
+        toast(`「${page.name}」PNG 已复制到剪贴板（${result.width}×${result.height}）`);
+      } catch (error) {
+        toast(`复制页面图失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+      }
+    },
+    [toast],
+  );
+
+  const placeImportedPagePack = useCallback(
+    async (result: { pack: import('../../shared/pagePack').PagePackDocument; images: import('../../shared/pagePack').PagePackImportedImages }) => {
+      const current = sessionRef.current;
+      const canvas = engineRef.current;
+      if (!current || !canvas) return;
+      const placed = placePagePack(current.doc.get(), result.pack, result.images, () => crypto.randomUUID());
+      current.doc.apply('导入页面包', placed.state);
+      current.selection.set([placed.pageId]);
+      canvas.zoomToCard(placed.pageId);
+      toast(`已导入页面包「${result.pack.page.name}」`);
+    },
+    [toast],
+  );
+
+  const importPagePackIntoProject = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!current) return;
+    try {
+      const result = await window.anye.importPagePack(current.dir);
+      if (!result) return;
+      await placeImportedPagePack(result);
+    } catch (error) {
+      toast(`导入页面包失败：${error instanceof Error ? error.message : String(error)}`, 'error');
+    }
+  }, [placeImportedPagePack, toast]);
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent): void => {
+      if (isTyping(event.target) || !event.clipboardData || event.clipboardData.files.length === 0) return;
+      const files = event.clipboardData.files;
+      const packCandidates: string[] = [];
+      for (const file of Array.from(files)) {
+        try {
+          const path = window.anye.getPathForFile(file);
+          if (path) packCandidates.push(path);
+        } catch {
+          // 无磁盘路径的截图等走普通导入
+        }
+      }
+      event.preventDefault();
+      void (async () => {
+        const current = sessionRef.current;
+        if (current && packCandidates.length > 0) {
+          for (const candidate of packCandidates) {
+            try {
+              const result = await window.anye.importPagePackFromPath(current.dir, candidate);
+              await placeImportedPagePack(result);
+              return;
+            } catch {
+              // 不是页面包则继续
+            }
+          }
+        }
+        const sources = await sourcesFromFiles(files);
+        if (sources.length > 0) await importInto(sources);
+      })();
+    };
+    document.addEventListener('paste', onPaste);
+    return () => document.removeEventListener('paste', onPaste);
+  }, [importInto, placeImportedPagePack]);
 
   /** 对一批页面框建转线框链并顺序生成 */
   const runWireframeRelay = useCallback(
@@ -804,9 +981,34 @@ export function ProjectApp() {
           await generate(created.promptId);
           break;
         }
+        case 'styleFromRef':
+          await openStyleFromRef();
+          break;
+        case 'copyPage':
+          copySelectedPage();
+          break;
+        case 'exportPagePack':
+          await exportSelectedPagePack();
+          break;
+        case 'importPagePack':
+          await importPagePackIntoProject();
+          break; // 仍保留菜单能力，属性栏不再强调
       }
     },
-    [createPage, exportPage, generate, importInto, importUiMap, openDir, runWireframeRelay, toast],
+    [
+      copySelectedPage,
+      createPage,
+      exportPage,
+      exportSelectedPagePack,
+      generate,
+      importInto,
+      importPagePackIntoProject,
+      importUiMap,
+      openDir,
+      openStyleFromRef,
+      runWireframeRelay,
+      toast,
+    ],
   );
 
   useEffect(() => window.anye.onMenuCommand((command) => void handleCommand(command)), [handleCommand]);
@@ -967,6 +1169,10 @@ export function ProjectApp() {
             onExportPage={exportPage}
             onPlaceInPage={placeInPage}
             onToast={toast}
+            onStyleFromRef={(imageCardId) => void openStyleFromRef(imageCardId)}
+            onCopyPage={copySelectedPage}
+            onExportPagePack={(pageId) => void exportSelectedPagePack(pageId)}
+            onImportPagePack={() => void importPagePackIntoProject()}
           />
         )}
       </div>
@@ -981,6 +1187,13 @@ export function ProjectApp() {
         />
       )}
       {showSettings && config && <SettingsDialog config={config} onChange={setConfig} onClose={() => setShowSettings(false)} />}
+      {styleFromRef && (
+        <StyleFromRefDialog
+          imageName={styleFromRef.imageName}
+          onCancel={() => setStyleFromRef(null)}
+          onConfirm={({ content, useTheme }) => void confirmStyleFromRef(content, useTheme)}
+        />
+      )}
       <CommandPalette
         open={showPalette}
         commands={PALETTE_COMMANDS}
@@ -1083,6 +1296,10 @@ interface RightPanelProps extends PanelProps {
   onExportPage(pageId: string): void;
   onPlaceInPage(imageCardId: string, pageId: string): void;
   onToast(text: string, tone?: 'info' | 'error'): void;
+  onStyleFromRef(imageCardId: string): void;
+  onCopyPage(pageId?: string): void;
+  onExportPagePack(pageId?: string): void;
+  onImportPagePack(): void;
 }
 
 const ASSISTANT_WIDTH_KEY = 'anye.assistantWidth';
@@ -1097,7 +1314,29 @@ function readAssistantWidth(): number {
 }
 
 const RightPanel = memo(forwardRef<InspectorHandle, RightPanelProps>(function RightPanel(
-  { tab, onTab, assistant, assistantLabel, session, engine, cacheBust, config, jobs, onImportVersion, onGenerate, onRegenDownstream, exports, onReplaceLowFi, onExportPage, onPlaceInPage, onToast },
+  {
+    tab,
+    onTab,
+    assistant,
+    assistantLabel,
+    session,
+    engine,
+    cacheBust,
+    config,
+    jobs,
+    onImportVersion,
+    onGenerate,
+    onRegenDownstream,
+    exports,
+    onReplaceLowFi,
+    onExportPage,
+    onPlaceInPage,
+    onToast,
+    onStyleFromRef,
+    onCopyPage,
+    onExportPagePack,
+    onImportPagePack,
+  },
   ref,
 ) {
   const state = useCommittedDoc(session.doc);
@@ -1208,6 +1447,10 @@ const RightPanel = memo(forwardRef<InspectorHandle, RightPanelProps>(function Ri
       onReplaceLowFi={onReplaceLowFi}
       onExportPage={onExportPage}
       onPlaceInPage={onPlaceInPage}
+      onStyleFromRef={onStyleFromRef}
+      onCopyPage={onCopyPage}
+      onExportPagePack={onExportPagePack}
+      onImportPagePack={onImportPagePack}
       blockActions={{
         busy: assistantBusy,
         decompose: (pageId) => void assistant.decomposePage(pageId),

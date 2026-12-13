@@ -53,6 +53,9 @@ const api: AnyeApi = {
   onGenerationUpdate: (listener) => subscribe<JobUpdate>('gen:update', listener),
   askAssistant: (request) => ipcRenderer.invoke('assistant:ask', request),
   exportPage: (projectDir, plan) => ipcRenderer.invoke('export:page', projectDir, plan),
+  copyPagePng: (projectDir, plan) => ipcRenderer.invoke('page:copy-png', projectDir, plan),
+  importPagePack: (projectDir) => ipcRenderer.invoke('page-pack:import', projectDir),
+  importPagePackFromPath: (projectDir, candidate) => ipcRenderer.invoke('page-pack:import-path', projectDir, candidate),
   sampleLowFi: () => ipcRenderer.invoke('dev:sample-lowfi'),
 
   listPromptTemplates: () => ipcRenderer.invoke('templates:list'),

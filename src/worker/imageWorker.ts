@@ -12,10 +12,12 @@ import type {
   MockGenerateResult,
   PreparedInput,
   PrepareBenchResult,
+  RenderPagePngResult,
   SelfTestResult,
   WorkerMessage,
   WorkerRequest,
 } from '../shared/workerProtocol';
+import type { PageExportPlan } from '../shared/export';
 
 interface ParentPort {
   on(event: 'message', listener: (event: { data: WorkerRequest }) => void): void;
@@ -61,6 +63,9 @@ async function handle(request: WorkerRequest): Promise<void> {
         break;
       case 'exportPage':
         data = await exportPage(request);
+        break;
+      case 'renderPagePng':
+        data = await renderPagePng(request.dir, request.plan);
         break;
       case 'sampleLowFi':
         data = await sampleLowFi(request.path);
@@ -249,11 +254,8 @@ function escapeXml(text: string): string {
 
 const ASSET_SCALES = [1, 2, 3];
 
-async function exportPage({ dir, folder, plan }: ExportRequest): Promise<ExportResult> {
-  const out = join(dir, folder);
-  await mkdir(join(out, 'assets'), { recursive: true });
+async function composePagePng(dir: string, plan: PageExportPlan): Promise<{ buffer: Buffer; width: number; height: number }> {
   const { width, height } = plan;
-
   const base = plan.base
     ? await sharp(join(dir, plan.base.file)).rotate().resize(width, height, { fit: 'fill' }).png().toBuffer()
     : null;
@@ -272,7 +274,6 @@ async function exportPage({ dir, folder, plan }: ExportRequest): Promise<ExportR
   );
   const layerKey = (layer: (typeof plan.layers)[number]) => layer.versionId + layer.file + layer.x + layer.y;
 
-  // 整页 PNG：按可叠层栈从下到上；超出页面的部分裁掉
   const composites: OverlayOptions[] = [];
   if (base) composites.push({ input: base, left: 0, top: 0 });
   for (const item of stack) {
@@ -305,14 +306,46 @@ async function exportPage({ dir, folder, plan }: ExportRequest): Promise<ExportR
         : await sharp(png).extract({ left, top, width: visibleWidth, height: visibleHeight }).toBuffer();
     composites.push({ input, left: layer.x + left, top: layer.y + top });
   }
-  const pagePng = 'page.png';
-  await sharp({ create: { width, height, channels: 4, background: plan.background } })
+  const buffer = await sharp({ create: { width, height, channels: 4, background: plan.background } })
     .composite(composites)
     .png()
-    .toFile(join(out, pagePng));
+    .toBuffer();
+  return { buffer, width, height };
+}
+
+async function renderPagePng(dir: string, plan: PageExportPlan): Promise<RenderPagePngResult> {
+  const { buffer, width, height } = await composePagePng(dir, plan);
+  return { png: new Uint8Array(buffer), width, height };
+}
+
+async function exportPage({ dir, folder, plan }: ExportRequest): Promise<ExportResult> {
+  const out = join(dir, folder);
+  await mkdir(join(out, 'assets'), { recursive: true });
+  const { width, height } = plan;
+  const stack = plan.stack ?? [
+    ...(plan.shapes ?? []).map((shape) => ({ kind: 'shape' as const, shape })),
+    ...plan.layers.map((layer) => ({ kind: 'image' as const, layer })),
+  ];
+  const { buffer } = await composePagePng(dir, plan);
+  const pagePng = 'page.png';
+  await writeFile(join(out, pagePng), buffer);
+
+  const layerPngs = new Map<string, Buffer>();
+  await Promise.all(
+    stack
+      .filter((item): item is { kind: 'image'; layer: (typeof plan.layers)[number] } => item.kind === 'image')
+      .map(async ({ layer }) => {
+        const png = await sharp(join(dir, layer.file)).rotate().resize(layer.width, layer.height, { fit: 'fill' }).png().toBuffer();
+        layerPngs.set(layer.versionId + layer.file + layer.x + layer.y, png);
+      }),
+  );
+  const layerKey = (layer: (typeof plan.layers)[number]) => layer.versionId + layer.file + layer.x + layer.y;
+  const base = plan.base
+    ? await sharp(join(dir, plan.base.file)).rotate().resize(width, height, { fit: 'fill' }).png().toBuffer()
+    : null;
 
   // 分层 SVG：按可叠层栈交错写 rect / image
-  const dataUrl = (buffer: Buffer): string => `data:image/png;base64,${buffer.toString('base64')}`;
+  const dataUrl = (pngBuffer: Buffer): string => `data:image/png;base64,${pngBuffer.toString('base64')}`;
   const svgStack: string[] = [];
   for (const item of stack) {
     if (item.kind === 'shape') {

@@ -73,6 +73,7 @@ export function buildMenu(recent: RecentProject[], send: (command: MenuCommand) 
       submenu: [
         canvasKey('新建提示词卡', 'newPrompt', 'P'),
         item('生成', 'generate', 'CmdOrCtrl+Enter'),
+        item('按参考画风生素材…', 'styleFromRef'),
         { type: 'separator' },
         item('助手', 'toggleAssistant', 'CmdOrCtrl+J'),
       ],
@@ -82,6 +83,9 @@ export function buildMenu(recent: RecentProject[], send: (command: MenuCommand) 
       submenu: [
         item('从低保真原型新建页面框…', 'newPageFromLowFi', 'CmdOrCtrl+Shift+L'),
         canvasKey('新建空白页面框', 'newBlankPage', 'F'),
+        item('复制此页', 'copyPage'),
+        item('复制页面图（PNG）', 'exportPagePack'),
+        item('导入页面包…', 'importPagePack'),
         item('转线框接力（选中的页面框）', 'wireframeRelay'),
         { type: 'separator' },
         item('导出选中的页面', 'exportPage', 'CmdOrCtrl+Shift+E'),

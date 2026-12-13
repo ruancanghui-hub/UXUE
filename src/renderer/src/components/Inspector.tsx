@@ -114,6 +114,10 @@ interface InspectorProps {
   onReplaceLowFi(pageId: string): void;
   onExportPage(pageId: string): void;
   onPlaceInPage(imageCardId: string, pageId: string): void;
+  onStyleFromRef(imageCardId: string): void;
+  onCopyPage(pageId?: string): void;
+  onExportPagePack(pageId?: string): void;
+  onImportPagePack(): void;
   onLockRef(refId: string, lockedVersionId: string | null): void;
   onResizeRef(refId: string, logical: { width?: number; height?: number }, lockAspect: boolean): void;
   onUpdateDecor(id: string, patch: Partial<Pick<DecorCard, 'fill' | 'cornerRadius' | 'width' | 'height' | 'x' | 'y'>>): void;
@@ -411,12 +415,27 @@ function ImageInfo(props: InspectorProps & { card: ImageCard }) {
 
       <WireframeSection {...props} />
 
+      <StyleFromRefSection {...props} />
+
       <StyleBenchmarkSection {...props} />
 
       <section className="inspector-section">
         <CardActions {...props} />
       </section>
     </>
+  );
+}
+
+function StyleFromRefSection(props: InspectorProps & { card: ImageCard }) {
+  const missing = props.missingVersionIds.has(props.card.currentVersionId);
+  return (
+    <section className="inspector-section">
+      <div className="panel-title">按参考画风生素材</div>
+      <p className="hint">用这张图作画风输入，填一句话生成内容不同、画风一致的核心素材。只绑本张提示词卡，不会改整份清单的风格基准。</p>
+      <button className="primary" disabled={missing} onClick={() => props.onStyleFromRef(props.card.id)}>
+        按参考画风生素材…
+      </button>
+    </section>
   );
 }
 
@@ -696,6 +715,15 @@ function PageInfo(props: InspectorProps & { card: PageCard }) {
           </select>
         </div>
         <Field label="逻辑尺寸" value={`${logical.width} × ${logical.height}`} />
+        <div className="button-row tight">
+          <button type="button" className="primary" onClick={() => props.onCopyPage(card.id)}>
+            复制此页
+          </button>
+          <button type="button" onClick={() => props.onExportPagePack(card.id)}>
+            复制页面图
+          </button>
+        </div>
+        <p className="hint">「复制此页」在本工程再生成一页；「复制页面图」把整页 PNG 放进剪贴板，可粘到微信、备忘录、其它软件。</p>
         <div className="field">
           <span className="field-label">导出倍数</span>
           <div className="segmented small">

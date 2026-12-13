@@ -196,6 +196,33 @@ async function newPageForViewport(
   return { context, page };
 }
 
+async function isPagePainted(page: Page): Promise<boolean> {
+  const shot = await page.screenshot({ type: 'png', scale: 'device', animations: 'disabled' });
+  const { data, info } = await sharp(shot)
+    .resize(40, 40, { fit: 'fill' })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  let nonWhite = 0;
+  for (let p = 0; p < data.length; p += info.channels) {
+    if (data[p] < 250 || data[p + 1] < 250 || data[p + 2] < 250) nonWhite += 1;
+  }
+  return nonWhite > 8;
+}
+
+async function waitForFlutterPaint(page: Page, url: string, rounds = 24): Promise<boolean> {
+  await page.goto(url, { waitUntil: 'load', timeout: 60_000 });
+  await page
+    .waitForSelector('flt-glass-pane, flt-scene-host, canvas, flutter-view', {
+      timeout: 30_000
+    })
+    .catch(() => undefined);
+  for (let i = 0; i < rounds; i++) {
+    await sleep(350);
+    if (await isPagePainted(page)) return true;
+  }
+  return false;
+}
+
 async function captureWebScreens(
   root: string,
   map: UiMap,
@@ -218,19 +245,30 @@ async function captureWebScreens(
       await probeContext.close();
     }
 
-    for (const screen of listScreens(map)) {
-      const viewport = resolveScreenViewport(map, screen);
-      const sticky = resolveScreenSticky(map, screen);
-      const crop = resolveScreenCrop(map, screen);
-      const { context, page } = await newPageForViewport(browser, map, root, viewport);
-      try {
+    const screens = listScreens(map);
+    // 复用同一 page：Flutter Web 子路由冷启动易白屏，先热到主壳再逐屏跳转
+    const firstViewport = resolveScreenViewport(map, screens[0]!);
+    const { context, page } = await newPageForViewport(browser, map, root, firstViewport);
+    try {
+      const warmUrl = new URL('#/main/', map.baseUrl).toString();
+      await waitForFlutterPaint(page, warmUrl, 20);
+
+      for (const screen of screens) {
+        const viewport = resolveScreenViewport(map, screen);
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        const sticky = resolveScreenSticky(map, screen);
+        const crop = resolveScreenCrop(map, screen);
         const url = resolveOpenTarget(map, screen);
-        await page.goto(url, { waitUntil: 'networkidle', timeout: 60_000 });
-        await sleep(200);
+        // Flutter Web 等会常驻 websocket，networkidle 永远等不到
+        let painted = await waitForFlutterPaint(page, url, 24);
+        if (!painted) {
+          await waitForFlutterPaint(page, warmUrl, 12);
+          painted = await waitForFlutterPaint(page, url, 16);
+        }
         let png = await captureFullPage(page, viewport, sticky);
         png = await applyCrop(png, crop);
         const file = join(paths.screensDir, `${screen.id}.png`);
-        await sharp(png).png().toFile(file);
+        await sharp(png).png({ compressionLevel: 6 }).toFile(file);
         const meta = await sharp(file).metadata();
         screensOut.push({
           id: screen.id,
@@ -238,9 +276,9 @@ async function captureWebScreens(
           width: meta.width ?? 0,
           height: meta.height ?? 0
         });
-      } finally {
-        await context.close();
       }
+    } finally {
+      await context.close();
     }
   } finally {
     await browser.close();

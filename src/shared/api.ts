@@ -10,7 +10,13 @@ import type {
   PromptSettings,
   ProviderId,
 } from './generation';
+import type { PagePackDocument, PagePackImportedImages } from './pagePack';
 import type { ProjectFile, Version } from './project';
+
+export interface ImportPagePackResult {
+  pack: PagePackDocument;
+  images: PagePackImportedImages;
+}
 
 export interface PromptTemplate {
   id: string;
@@ -173,6 +179,10 @@ export type MenuCommand =
   | 'newPageFromLowFi'
   | 'toWireframe'
   | 'wireframeRelay'
+  | 'styleFromRef'
+  | 'copyPage'
+  | 'exportPagePack'
+  | 'importPagePack'
   | 'copyThemeMarkdown'
   | 'saveThemeMarkdown'
   | 'newBlankPage'
@@ -231,6 +241,12 @@ export interface AnyeApi {
   onGenerationUpdate(listener: (update: JobUpdate) => void): () => void;
   askAssistant(request: AssistantRequest): Promise<AssistantResponse>;
   exportPage(projectDir: string, plan: PageExportPlan): Promise<ExportResult>;
+  /** 带走此页：合成整页 PNG 写入剪贴板（仅图片，不弹框） */
+  copyPagePng(projectDir: string, plan: PageExportPlan): Promise<{ width: number; height: number }>;
+  /** 导入页面包：优先剪贴板里的包，否则选文件夹；取消为 null */
+  importPagePack(projectDir: string): Promise<ImportPagePackResult | null>;
+  /** 从已知路径导入页面包（粘贴/拖入文件夹） */
+  importPagePackFromPath(projectDir: string, candidate: string): Promise<ImportPagePackResult>;
   /** 开发和验收用：生成一张首页低保真线框图，返回它的路径 */
   sampleLowFi(): Promise<string>;
 

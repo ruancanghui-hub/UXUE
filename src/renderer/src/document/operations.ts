@@ -1391,6 +1391,193 @@ export function setStyleBenchmark(state: DocState, imageCardId: string | null): 
   });
 }
 
+// ───────────────────────── 按参考画风生素材 ─────────────────────────
+
+const STYLE_FROM_REF_SETTINGS: PromptSettings = {
+  count: 1,
+  size: '1024x1024',
+  quality: 'medium',
+  useTheme: false,
+  feelings: [],
+};
+
+/** 在参考图右侧建一张素材清单提示词卡：画风输入绑为本卡 styleRef，不推广为整表风格基准 */
+export function createStyleFromRefPrompt(
+  state: DocState,
+  imageCardId: string,
+  content: string,
+  options: { useTheme?: boolean } = {},
+  makeId: () => string,
+): { state: DocState; promptId: string } | null {
+  const name = content.trim();
+  if (!name) return null;
+  if (!state.cards.some((card) => card.id === imageCardId && isImageCard(card))) return null;
+  const created = createPromptCard(state, [imageCardId], { x: 0, y: 0 }, makeId);
+  const promptId = created.card.id;
+  const body = `【内容】${name}`;
+  const next = mapCards(created.state, (card) => {
+    if (card.id !== promptId || !isPromptCard(card)) return card;
+    const drafted: PromptCard = {
+      ...card,
+      name,
+      purpose: 'element',
+      text: body,
+      settings: {
+        ...STYLE_FROM_REF_SETTINGS,
+        useTheme: options.useTheme ?? false,
+      },
+    };
+    return withStyleRef(drafted, imageCardId);
+  });
+  return { state: next, promptId };
+}
+
+// ───────────────────────── 复制此页 ─────────────────────────
+
+const COPY_PAGE_GAP = 160;
+
+/** 复制单个页面框：深度同 duplicateCards；名称加「 副本」；落在原页右侧 */
+export function duplicatePage(
+  state: DocState,
+  pageId: string,
+  makeId: () => string,
+): { state: DocState; pageId: string } | null {
+  const page = state.cards.find((card): card is PageCard => card.id === pageId && isPageCard(card));
+  if (!page) return null;
+  const { state: copied, newIds } = duplicateCards(state, new Set([pageId]), makeId);
+  const newPageId = newIds[0];
+  if (!newPageId) return null;
+  const dx = page.x + page.width + COPY_PAGE_GAP - (page.x + DUPLICATE_OFFSET);
+  const dy = page.y - (page.y + DUPLICATE_OFFSET);
+  const next = mapCards(copied, (card) => {
+    if (card.id === newPageId && isPageCard(card)) {
+      return { ...card, name: `${page.name} 副本`, x: card.x + dx, y: card.y + dy };
+    }
+    if ('pageId' in card && card.pageId === newPageId) {
+      return { ...card, x: card.x + dx, y: card.y + dy };
+    }
+    return card;
+  });
+  return { state: next, pageId: newPageId };
+}
+
+/** 把可携页面包落到高保真页面区；images 已是本项目 assets 里的 Version */
+export function placePagePack(
+  state: DocState,
+  pack: import('../../../shared/pagePack').PagePackDocument,
+  images: import('../../../shared/pagePack').PagePackImportedImages,
+  makeId: () => string,
+): { state: DocState; pageId: string; imageCardIds: string[] } {
+  const region = state.regions.find((r) => r.id === 'pages') ?? state.regions[state.regions.length - 1];
+  const pages = state.cards.filter(isPageCard);
+  const originX = pages.length ? Math.max(...pages.map((p) => p.x + p.width)) + PAGE_GAP : (region?.x ?? 0) + PAGE_GAP;
+  const originY = pages.length ? pages[0].y : (region?.y ?? 0) + PAGE_GAP;
+
+  const imageCardByKey = new Map<string, string>();
+  const newCards: CanvasCard[] = [];
+  const imageCardIds: string[] = [];
+
+  // 素材图放核心素材区左侧一列，避免压住页面
+  const assets = state.regions.find((r) => r.id === 'assets');
+  let assetX = (assets?.x ?? 0) + 80;
+  let assetY = (assets?.y ?? 0) + 80;
+  for (const image of pack.images) {
+    if (pack.page.baseImageKey === image.key) continue; // 底稿只进页面框，不单独放图像卡
+    const version = images[image.key];
+    if (!version) continue;
+    const id = makeId();
+    const w = 200;
+    const h = w * (version.height / Math.max(1, version.width));
+    newCards.push({
+      kind: 'image',
+      id,
+      name: image.name,
+      x: assetX,
+      y: assetY,
+      width: w,
+      height: h,
+      versions: [version],
+      currentVersionId: version.id,
+      groupId: null,
+    });
+    imageCardByKey.set(image.key, id);
+    imageCardIds.push(id);
+    assetY += h + 24;
+  }
+
+  const baseKey = pack.page.baseImageKey;
+  const base = baseKey ? images[baseKey] ?? null : null;
+  const pageId = makeId();
+  const page: PageCard = {
+    kind: 'page',
+    id: pageId,
+    name: pack.page.name,
+    x: originX,
+    y: originY,
+    width: pack.page.width,
+    height: pack.page.height,
+    base,
+    background: pack.page.background,
+    devicePreset: pack.page.devicePreset,
+    exportScale: pack.page.exportScale,
+    baseSource: pack.page.baseSource,
+    baseCardId: null,
+    wireframePromptId: null,
+    sketchHidden: true,
+    exportIncludeBase: pack.page.exportIncludeBase,
+  };
+  newCards.push(page);
+
+  for (const ref of pack.refs) {
+    const imageCardId = imageCardByKey.get(ref.imageKey);
+    if (!imageCardId) continue;
+    newCards.push({
+      kind: 'ref',
+      id: makeId(),
+      x: originX + ref.x,
+      y: originY + ref.y,
+      width: ref.width,
+      height: ref.height,
+      imageCardId,
+      pageId,
+      lockedVersionId: null,
+    });
+  }
+  for (const block of pack.blocks) {
+    newCards.push({
+      kind: 'block',
+      id: makeId(),
+      name: block.name,
+      x: originX + block.x,
+      y: originY + block.y,
+      width: block.width,
+      height: block.height,
+      pageId,
+      blockType: block.blockType,
+      group: block.group,
+      cropCardId: null,
+      cropRect: null,
+      cropBaseVersionId: null,
+      promptCardId: null,
+    });
+  }
+  for (const decor of pack.decors) {
+    newCards.push({
+      kind: 'decor',
+      id: makeId(),
+      x: originX + decor.x,
+      y: originY + decor.y,
+      width: decor.width,
+      height: decor.height,
+      pageId,
+      fill: decor.fill,
+      cornerRadius: decor.cornerRadius,
+    });
+  }
+
+  return { state: addCards(state, newCards), pageId, imageCardIds };
+}
+
 // ───────────────────────── 转线框 ─────────────────────────
 
 export const WIREFRAME_PROMPT = [

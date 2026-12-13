@@ -30,6 +30,8 @@ export type WorkerRequest =
   | { requestId: number; type: 'prepareInput'; path: string; maxEdge?: number; enlarge?: boolean }
   /** 导出一个页面：整页 PNG、分层 SVG、素材包（每个素材 @1x/@2x/@3x）和清单 */
   | ({ requestId: number; type: 'exportPage' } & ExportRequest)
+  /** 只合成整页 PNG 到内存（供复制到剪贴板） */
+  | { requestId: number; type: 'renderPagePng'; dir: string; plan: import('./export').PageExportPlan }
   /** 开发和验收用：生成一张 iPhone 3 倍尺寸的首页低保真线框图 */
   | { requestId: number; type: 'sampleLowFi'; path: string }
   /** 本地模拟生成：基于输入图做明显可辨的变换，不联网 */
@@ -45,6 +47,13 @@ export type WorkerRequest =
     };
 
 export type ExportRequest = { dir: string; folder: string; plan: import('./export').PageExportPlan };
+
+export interface RenderPagePngResult {
+  /** PNG 字节 */
+  png: Uint8Array;
+  width: number;
+  height: number;
+}
 
 export interface PreparedInput {
   base64: string;

@@ -234,6 +234,22 @@ function registerIpc(): void {
     if (files.some((file) => file.includes('..') || file.startsWith('/'))) throw new Error('图片路径不合法');
     return worker.request<ExportResult>({ type: 'exportPage', dir: projectDir, folder: `exports/${safeFileName(plan.pageName)}`, plan });
   });
+  ipcMain.handle('page:copy-png', async (_event, projectDir: string, plan: PageExportPlan) => {
+    if (projectDir !== projects.currentDir()) throw new Error('只能操作当前打开的项目');
+    const { copyPagePngToClipboard } = await import('./copyPagePng');
+    return copyPagePngToClipboard(worker, projectDir, plan);
+  });
+  ipcMain.handle('page-pack:import', async (_event, projectDir: string) => {
+    if (projectDir !== projects.currentDir()) throw new Error('只能导入到当前打开的项目');
+    const { importPagePackSmart } = await import('./pagePackIO');
+    return importPagePackSmart(projectDir);
+  });
+  ipcMain.handle('page-pack:import-path', async (_event, projectDir: string, candidate: string) => {
+    if (projectDir !== projects.currentDir()) throw new Error('只能导入到当前打开的项目');
+    if (!candidate || candidate.includes('..')) throw new Error('路径不合法');
+    const { importPagePackFromPath } = await import('./pagePackIO');
+    return importPagePackFromPath(projectDir, candidate);
+  });
   ipcMain.handle('dev:sample-lowfi', async () => {
     const result = await worker.request<{ path: string }>({ type: 'sampleLowFi', path: join(benchDir(), 'lowfi-home.png') });
     return result.path;
